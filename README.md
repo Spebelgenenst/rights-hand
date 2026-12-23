@@ -17,8 +17,8 @@ Works with Minecraft 26.2, 26.3 and 26.4.1.
 
    | Minecraft | |
    |---|---|
-   | 26.2 | `rights-hand-1.6.0-mc26.2.jar` |
-   | 26.3 and 26.4.1 | `rights-hand-1.6.0-mc26.3-26.4.1.jar` |
+   | 26.2 | `rights-hand-1.7.0-mc26.2.jar` |
+   | 26.3 and 26.4.1 | `rights-hand-1.7.0-mc26.3-26.4.1.jar` |
 
 3. Optional: [Mod Menu](https://modrinth.com/mod/modmenu) adds a settings button to the mod list.
 
