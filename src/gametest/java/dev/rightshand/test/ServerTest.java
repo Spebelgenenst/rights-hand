@@ -1,6 +1,8 @@
 package dev.rightshand.test;
 
+import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.rightshand.OtherPlayers;
 import dev.rightshand.RightsHandClient;
 import dev.rightshand.config.ConfigScreen;
 import dev.rightshand.config.ModConfig;
@@ -20,10 +22,16 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 
-/** Plays on a real Paper server with WorldGuard, see README.md. Skipped unless -PtestPort is given. */
+/** Plays on a real Paper server with WorldGuard, see docs/development.md. Skipped unless -PtestPort is given. */
 public final class ServerTest implements FabricClientGameTest {
 	private ClientGameTestContext context;
 	private Rcon rcon;
@@ -60,10 +68,11 @@ public final class ServerTest implements FabricClientGameTest {
 		this.rcon.run("clear Tester");
 
 		String plugin = System.getProperty("rightshand.plugin", "");
-		if (!plugin.isEmpty()) {
+		if (!plugin.isEmpty() && !System.getProperty("rightshand.pictures", "").contains("only-others")) {
 			this.checkPluginPull(plugin.equals("nearby"));
 			this.checkHidden(plugin.equals("nearby"));
 			if (!System.getProperty("rightshand.config", "").isEmpty()) this.checkSwitchedOff(address);
+			this.checkOthers(true);
 			this.checkPlugin(plugin.equals("nearby"));
 			if (MapMods.isInstalled()) {
 				this.leave();
@@ -101,10 +110,18 @@ public final class ServerTest implements FabricClientGameTest {
 			this.visitRegions();
 			this.checkRegions();
 			this.takeArmorPictures();
+			this.checkOthers(false);
 			this.checkWalking(address);
 			this.leave();
 			this.context.setScreen(TitleScreen::new);
 			this.log("REGIONS-PASSED");
+			return;
+		}
+		if (System.getProperty("rightshand.pictures", "").contains("only-others")) {
+			this.checkOthers(!plugin.isEmpty());
+			this.leave();
+			this.context.setScreen(TitleScreen::new);
+			this.log("OTHERS-PASSED");
 			return;
 		}
 		if (System.getProperty("rightshand.pictures", "").contains("only-overlay")) {
@@ -158,6 +175,7 @@ public final class ServerTest implements FabricClientGameTest {
 		this.checkOverlaps();
 		this.checkRegions();
 		this.takeArmorPictures();
+		this.checkOthers(false);
 		this.checkWalking(address);
 
 		// The chosen hands
@@ -1058,6 +1076,129 @@ public final class ServerTest implements FabricClientGameTest {
 		this.log("ARMOR-OK");
 	}
 
+	/** Other players only exist on this side, the server does not know them. @return the player */
+	private RemotePlayer other(String name, double x, double z, GameType mode) {
+		return this.context.computeOnClient(minecraft -> {
+			java.util.UUID id = java.util.UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			GameProfile profile = new GameProfile(id, name);
+			RemotePlayer player = new RemotePlayer(minecraft.level, profile);
+			player.setId(-1000 - name.hashCode() % 500);
+			player.snapTo(x, -60, z, 180, 0);
+			player.setYHeadRot(180);
+			player.setYBodyRot(180);
+			player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIAMOND_SWORD));
+			player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.TORCH));
+			minecraft.level.addEntity(player);
+			if (mode == null) return player;
+			try {
+				PlayerInfo info = new PlayerInfo(profile, false);
+				var setMode = PlayerInfo.class.getDeclaredMethod("setGameMode", GameType.class);
+				setMode.setAccessible(true);
+				setMode.invoke(info, mode);
+				var infos = net.minecraft.client.multiplayer.ClientPacketListener.class.getDeclaredField("playerInfoMap");
+				infos.setAccessible(true);
+				@SuppressWarnings("unchecked")
+				var map = (java.util.Map<java.util.UUID, PlayerInfo>) infos.get(minecraft.getConnection());
+				map.put(id, info);
+			} catch (ReflectiveOperationException e) {
+				throw new IllegalStateException(e);
+			}
+			return player;
+		});
+	}
+
+	private boolean hides(RemotePlayer player) {
+		return this.context.computeOnClient(minecraft -> OtherPlayers.fade(player)) == 1;
+	}
+
+	/** Other players lose their hands where they have no rights, but only if that is certain. */
+	private void checkOthers(boolean plugin) {
+		this.configure(config -> { });
+		this.teleport(54, 0);
+		this.pause(40);
+		this.teleport(45, 1);
+		this.await("no rights", () -> this.rights() == Rights.DENIED);
+		this.pause(60);
+		RemotePlayer stranger = this.other("Stranger", 44.5, 2.5, GameType.SURVIVAL);
+		RemotePlayer bob = this.other("Bob", 46.5, 2.5, GameType.SURVIVAL);
+		RemotePlayer guest = this.other("Guest", 54.5, 0.5, GameType.SURVIVAL);
+		RemotePlayer npc = this.other("Shop", 45.5, -5.5, null);
+		RemotePlayer adventurer = this.other("Adventurer", 5.5, 3.5, GameType.ADVENTURE);
+		RemotePlayer wanderer = this.other("Wanderer", -6.5, 3.5, GameType.SURVIVAL);
+		this.await("a stranger in the city", () -> this.hides(stranger));
+		this.check("Bob in his region", !this.hides(bob));
+		this.check("a stranger in the plot of the player", this.hides(guest));
+		this.check("no real player", !this.hides(npc));
+		this.check("in adventure mode", this.hides(adventurer));
+		this.check("outside of regions", !this.hides(wanderer));
+		this.configure(config -> config.hideInAdventure = false);
+		this.pause(20);
+		if (plugin) {
+			// With "visited" nobody tells about this region before it was entered
+			this.check("adventure setting off, but not in their region", this.hides(adventurer) == RightsHandClient.serverRegions().map().regions()
+					.stream().anyMatch(region -> region.id().equals("mine")));
+			this.teleport(5, 0);
+			this.await("not in their region, which is known now", () -> this.hides(adventurer));
+			this.teleport(45, 1);
+			this.await("no rights again", () -> this.rights() == Rights.DENIED);
+		}
+
+		this.rcon.run("tp Tester 45.5 -60 -1.5 0 10");
+		this.pause(10);
+		for (int opacity : new int[] {0, 50}) {
+			this.configure(config -> {
+				config.hands = ModConfig.Hands.BOTH;
+				config.thirdPerson.handOpacity = opacity;
+				config.thirdPerson.itemOpacity = opacity;
+			});
+			this.pause(10);
+			this.context.takeScreenshot("others_" + opacity);
+		}
+		this.camera(CameraType.THIRD_PERSON_BACK);
+		this.configure(config -> config.hands = ModConfig.Hands.BOTH);
+		this.pause(10);
+		this.context.takeScreenshot("others_and_me");
+		this.camera(CameraType.FIRST_PERSON);
+		this.configure(config -> config.otherPlayers = false);
+		this.check("setting off", !this.hides(stranger) && !this.hides(adventurer));
+		this.pause(5);
+		this.context.takeScreenshot("others_off");
+		this.configure(config -> { });
+
+		// Walking over the border counts at once
+		this.context.runOnClient(minecraft -> stranger.snapTo(-6.5, -60, 2.5, 180, 0));
+		this.check("left the region", !this.hides(stranger));
+		this.context.runOnClient(minecraft -> stranger.snapTo(44.5, -60, 2.5, 180, 0));
+		this.check("entered the region", this.hides(stranger));
+
+		if (plugin) {
+			this.context.runOnClient(minecraft -> stranger.snapTo(24.5, -60, 2.5, 180, 0));
+			this.check("could be in the group that is a member", !this.hides(stranger));
+			this.context.runOnClient(minecraft -> stranger.snapTo(44.5, -60, 2.5, 180, 0));
+			for (String who : new String[] {stranger.getUUID().toString(), "g:nobody"}) {
+				this.rcon.run("rg addmember -w world city " + who);
+				this.await("member " + who, () -> !this.hides(stranger));
+				this.rcon.run("rg removemember -w world city " + who);
+				this.await("no member anymore " + who, () -> this.hides(stranger));
+			}
+			this.check("known by name", this.context.computeOnClient(minecraft -> RightsHandClient.serverRegions().map().regions().stream()
+					.anyMatch(region -> region.id().equals("city") && region.owners().players().contains("bob"))));
+			this.rcon.run("op Tester");
+			this.await("rights as operator", () -> this.rights() == Rights.ALLOWED);
+			this.pause(15);
+			this.check("others have none because of that", this.hides(stranger) && !this.hides(bob));
+			this.rcon.run("deop Tester");
+			this.await("no operator anymore", () -> this.rights() == Rights.DENIED);
+		}
+		this.context.runOnClient(minecraft -> {
+			for (RemotePlayer player : new RemotePlayer[] {stranger, bob, guest, npc, adventurer, wanderer}) {
+				minecraft.level.removeEntity(player.getId(), net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+				minecraft.getConnection().handlePlayerInfoRemove(new net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket(java.util.List.of(player.getUUID())));
+			}
+		});
+		this.log("OTHERS-OK");
+	}
+
 	/** Land without a region is only marked if the setting says so, in every game mode. */
 	private void checkGlobal() {
 		this.rcon.run("rg flag -w world __global__ passthrough deny");
@@ -1435,6 +1576,7 @@ public final class ServerTest implements FabricClientGameTest {
 			config.fadeMillis = 0;
 			config.hands = ModConfig.Hands.MAIN;
 			config.hideInAdventure = true;
+			config.otherPlayers = true;
 			config.overlay = false;
 			config.overlayColor = 0xFF0000;
 			config.overlayTint = 25;

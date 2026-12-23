@@ -94,6 +94,8 @@ public final class RightsHandClient implements ClientModInitializer {
 	/** The most important region at the player, or null. */
 	private static String regionName;
 
+	private static final HandVisibility.Fade FADE = new HandVisibility.Fade();
+
 	private static BlockPos lastPosition;
 	private static int lastVersion;
 	private static int ticks;
@@ -220,11 +222,11 @@ public final class RightsHandClient implements ClientModInitializer {
 		settingsChanged();
 	}
 
-	private static void pluginMessage(byte[] message, boolean names) {
+	private static void pluginMessage(byte[] message, int format) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.player == null || store == null) return;
 		try {
-			if (PLUGIN.accept(message, names, minecraft.player.getUUID().toString(), now())) {
+			if (PLUGIN.accept(message, format, minecraft.player.getUUID().toString(), now())) {
 				// Can come before the next tick notices the new world
 				pluginLevel = minecraft.level;
 				pluginKnew = now();
@@ -251,6 +253,7 @@ public final class RightsHandClient implements ClientModInitializer {
 	private static void leave() {
 		PLUGIN.reset();
 		MapAreas.clear();
+		OtherPlayers.clear();
 		mapsPrepared = false;
 		if (store != null) store.saveIfChanged(now());
 		store = null;
@@ -298,6 +301,7 @@ public final class RightsHandClient implements ClientModInitializer {
 		if (minecraft.level == level) return;
 		level = minecraft.level;
 		tracker.changeWorld(guessWorld());
+		OtherPlayers.clear();
 		lastPosition = null;
 	}
 
@@ -590,7 +594,14 @@ public final class RightsHandClient implements ClientModInitializer {
 
 	/** For the render thread, once per frame part. */
 	public static float fade() {
-		return HandVisibility.fade(rights == Rights.DENIED || hiddenByAdventure(), config.fadeMillis);
+		return FADE.move(rights == Rights.DENIED || hiddenByAdventure(), config.fadeMillis);
+	}
+
+	/** Whether another player surely has no rights where they stand. */
+	static boolean hasNoRights(PlayerIdentity other, BlockPos position) {
+		if (!isActive() || Minecraft.getInstance().level != level) return false;
+		if (PLUGIN.isActive()) return pluginLevel == level && PLUGIN.denies(position.getX(), position.getY(), position.getZ(), other, config.right);
+		return tracker.denies(position.getX(), position.getY(), position.getZ(), now(), other, config.right, config.trackerSettings());
 	}
 
 	private static boolean hiddenByAdventure() {

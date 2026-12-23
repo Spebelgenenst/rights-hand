@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.rightshand.region.Domain;
 import dev.rightshand.region.InfoParser;
 import dev.rightshand.region.PlayerIdentity;
 import dev.rightshand.region.Region;
@@ -60,7 +61,7 @@ class RightsCalculatorTest {
 				"use", new Region.StateFlag(true, Region.Group.ALL)), region.flags());
 		assertEquals(java.util.Set.of("alex", "steve"), region.owners().players());
 		assertEquals(java.util.Set.of("admin", "mods"), region.owners().groups());
-		assertTrue(region.members().isEmpty());
+		assertEquals(new Domain(java.util.Set.of("?"), java.util.Set.of()), region.members(), "somebody unknown");
 		assertTrue(region.boundsContain(-10, 319, 30));
 		assertFalse(region.boundsContain(-11, 319, 30));
 	}

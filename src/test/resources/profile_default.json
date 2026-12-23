@@ -45,6 +45,7 @@
   "blocksBetweenChecks": 32,
   "minutesUntilRecheck": 120,
   "denyMessageSeconds": 60,
+  "otherPlayers": true,
   "hideInAdventure": true,
   "myGroups": "",
   "denyMessages": ""

@@ -60,6 +60,40 @@ class RegionTrackerTest {
 		assertEquals(0, this.shown, "replies to the mod's own questions stay hidden");
 	}
 
+	private boolean denies(String name, int x) {
+		return this.tracker.denies(x, 64, 0, this.now, PlayerIdentity.of(name, "other", List.of()), Right.BUILD, this.settings);
+	}
+
+	@Test
+	void otherPlayersNeverCauseCommands() {
+		this.server.cuboid("bobs", 0, "(none)", "Bob", "Alex*", -8, 0, -8, 7, 255, 7);
+		this.server.cuboid("club", 0, "(none)", "Bob", "g:vip", 40, 0, -8, 47, 255, 7);
+		assertFalse(this.denies("Stranger", 0), "nothing is known yet");
+		this.stay(0, 30);
+		int commands = this.server.commands.size();
+		assertTrue(this.denies("Stranger", 0));
+		assertFalse(this.denies("Bob", 0) || this.denies("alex", 0));
+		// The own rights do not matter
+		assertTrue(this.denies("Tester", 0));
+		assertFalse(this.denies("Stranger", 12), "outside");
+		assertFalse(this.denies("Stranger", 44), "nobody was there yet");
+		assertEquals(commands, this.server.commands.size());
+
+		this.stay(44, 30);
+		assertEquals(Rights.DENIED, this.rights(44));
+		assertFalse(this.denies("Stranger", 44), "could be in the group");
+		assertTrue(this.denies("Stranger", 0));
+		assertEquals(0, this.shown);
+	}
+
+	@Test
+	void unknownMembersCouldBeAnybody() {
+		this.server.cuboid("bobs", 0, "(none)", "Bob", "2 unknown uuids", -8, 0, -8, 7, 255, 7);
+		this.stay(0, 30);
+		assertEquals(Rights.DENIED, this.rights(0));
+		assertFalse(this.denies("Stranger", 0));
+	}
+
 	@Test
 	void answersOvertakenByATeleportAreIgnored() {
 		this.server.cuboid("bobs", 0, "(none)", "Bob", "(none)", 0, 0, -8, 31, 255, 7);

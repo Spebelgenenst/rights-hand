@@ -492,6 +492,22 @@ public final class RegionMap {
 		return Rights.of(new RightsCalculator(this.regions, here, player).has(right));
 	}
 
+	/**
+	 * Whether another player surely has no rights here. Whoever could be one of the owners or members after all does not count.
+	 *
+	 * @param named whether the owners and members are told by name, except for those in groups
+	 */
+	boolean denies(Collection<String> ids, PlayerIdentity other, Right right, boolean named) {
+		List<Region> here = new ArrayList<>();
+		for (String id : ids) {
+			Region region = this.regions.get(id);
+			if (region == null || !this.regions.keySet().containsAll(region.parents())) return false;
+			here.add(region);
+		}
+		return !new RightsCalculator(this.regions, here, other).has(right)
+				&& !new RightsCalculator(this.regions, here, named ? domain -> domain.mayContain(other) : domain -> !domain.isEmpty()).has(right);
+	}
+
 	/** @param shape the known outline of a polygon, otherwise null */
 	public record StoredRegion(Region region, int[] shape) { }
 

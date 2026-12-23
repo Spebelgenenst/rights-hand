@@ -13,16 +13,17 @@ import net.minecraft.resources.Identifier;
  * which messages the client understands. The mod only sends one if the player wants to have all regions.
  */
 record PluginMessage(Type<PluginMessage> type, byte[] data) implements CustomPacketPayload {
-	private static final Type<PluginMessage> OLD = type(ServerRegions.OLD_CHANNEL);
-	private static final Type<PluginMessage> CURRENT = type(ServerRegions.CHANNEL);
+	private static final Type<PluginMessage> NUMBERS = type(ServerRegions.NUMBERS);
+	private static final Type<PluginMessage> NAMES = type(ServerRegions.NAMES);
+	private static final Type<PluginMessage> PEOPLE = type(ServerRegions.PEOPLE);
 
 	interface Receiver {
-		/** @param names whether the message has names of regions instead of numbers */
-		void accept(byte[] message, boolean names);
+		/** @param format the number of the channel */
+		void accept(byte[] message, int format);
 	}
 
-	private static Type<PluginMessage> type(String channel) {
-		return new Type<>(Identifier.fromNamespaceAndPath(RightsHandClient.ID, channel));
+	private static Type<PluginMessage> type(int format) {
+		return new Type<>(Identifier.fromNamespaceAndPath(RightsHandClient.ID, "v" + format));
 	}
 
 	private static StreamCodec<RegistryFriendlyByteBuf, PluginMessage> codec(Type<PluginMessage> type) {
@@ -34,19 +35,24 @@ record PluginMessage(Type<PluginMessage> type, byte[] data) implements CustomPac
 	}
 
 	static void register(Receiver receiver) {
-		PayloadTypeRegistry.clientboundPlay().register(OLD, codec(OLD));
-		PayloadTypeRegistry.clientboundPlay().register(CURRENT, codec(CURRENT));
-		PayloadTypeRegistry.serverboundPlay().register(CURRENT, codec(CURRENT));
-		ClientPlayNetworking.registerGlobalReceiver(OLD, (message, context) -> receiver.accept(message.data, false));
-		ClientPlayNetworking.registerGlobalReceiver(CURRENT, (message, context) -> receiver.accept(message.data, true));
+		listen(NUMBERS, ServerRegions.NUMBERS, receiver);
+		listen(NAMES, ServerRegions.NAMES, receiver);
+		listen(PEOPLE, ServerRegions.PEOPLE, receiver);
+		PayloadTypeRegistry.serverboundPlay().register(NAMES, codec(NAMES));
+		PayloadTypeRegistry.serverboundPlay().register(PEOPLE, codec(PEOPLE));
+	}
+
+	private static void listen(Type<PluginMessage> type, int format, Receiver receiver) {
+		PayloadTypeRegistry.clientboundPlay().register(type, codec(type));
+		ClientPlayNetworking.registerGlobalReceiver(type, (message, context) -> receiver.accept(message.data, format));
 	}
 
 	/** Whether the plugin listens, which it does since version 1.1. */
 	static boolean canSend() {
-		return ClientPlayNetworking.canSend(CURRENT);
+		return ClientPlayNetworking.canSend(PEOPLE) || ClientPlayNetworking.canSend(NAMES);
 	}
 
 	static void send(byte[] data) {
-		ClientPlayNetworking.send(new PluginMessage(CURRENT, data));
+		ClientPlayNetworking.send(new PluginMessage(ClientPlayNetworking.canSend(PEOPLE) ? PEOPLE : NAMES, data));
 	}
 }
