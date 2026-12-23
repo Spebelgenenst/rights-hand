@@ -1,0 +1,23 @@
+{
+	"required": true,
+	"package": "dev.rightshand.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"AvatarRendererMixin",
+		"ClientLevelMixin",
+		"ClientPacketListenerMixin",
+		"ClientboundCommandsPacketMixin",
+		"FirstPersonHandsMixin",
+		"LevelRendererMixin",
+		"PlayerItemInHandLayerMixin",
+		"PlayerModelMixin",
+		"PreparedRenderTypeMixin",
+		"RenderSetupAccessor",
+		"RenderTypeAccessor",
+		"RenderTypeMixin",
+		"TextureBindingAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

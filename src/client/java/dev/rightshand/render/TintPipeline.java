@@ -1,0 +1,114 @@
+package dev.rightshand.render;
+
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import dev.rightshand.RightsHandClient;
+import dev.rightshand.mixin.RenderTypeAccessor;
+import java.lang.reflect.Array;
+import java.lang.reflect.Method;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.oit.OitStage;
+import net.minecraft.client.renderer.rendertype.LayeringTransform;
+import net.minecraft.client.renderer.rendertype.RenderSetup;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.TextureTransform;
+import net.minecraft.resources.Identifier;
+import org.joml.Matrix4f;
+
+/**
+ * Builds the render type for faces that stay on the graphics card. It is the one of the game for colored boxes, only
+ * with an own vertex shader. Some classes this needs were moved in 26.4, so they are looked up by name.
+ */
+final class TintPipeline {
+	static final String NAME = "rightshand_stored_tint";
+
+	private TintPipeline() { }
+
+	/** @param settings the numbers for the shader, asked once per frame */
+	static RenderType create(Supplier<Matrix4f> settings) throws ReflectiveOperationException {
+		Object plain = pipeline(null);
+		Map<OitStage, Object> stages = new EnumMap<>(OitStage.class);
+		for (OitStage stage : OitStage.values()) stages.put(stage, pipeline(stage));
+
+		RenderSetup.RenderSetupBuilder builder;
+		Method builderMethod = method(RenderSetup.class, "builder", 1);
+		if (builderMethod.getParameterTypes()[0] == Function.class) {
+			Function<OitStage, Object> provider = stage -> stage == null ? plain : stages.get(stage);
+			builder = (RenderSetup.RenderSetupBuilder) builderMethod.invoke(null, provider);
+		} else {
+			builder = (RenderSetup.RenderSetupBuilder) builderMethod.invoke(null, plain);
+			Object set = Class.forName("net.minecraft.client.renderer.oit.OitPipelineSet").getDeclaredConstructors()[0]
+					.newInstance(stages.get(OitStage.DEPTH_BOUNDS), stages.get(OitStage.TRANSMITTANCE), stages.get(OitStage.ACCUMULATE));
+			method(builder.getClass(), "setOitPipelines", 1).invoke(builder, set);
+		}
+		return RenderTypeAccessor.rightshand$create(NAME, builder
+				.setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
+				.setTextureTransform(new TextureTransform("rightshand_settings", settings))
+				.createRenderSetup());
+	}
+
+	/** @param stage the pass of "Improved Transparency", or null without it */
+	private static Object pipeline(OitStage stage) throws ReflectiveOperationException {
+		Class<?> pipelineClass = find("com.mojang.blaze3d.pipeline.RenderPipeline", "com.mojang.renderpearl.api.pipeline.RenderPipeline");
+		Class<?> snippetClass = Class.forName(pipelineClass.getName() + "$Snippet");
+		Object builder = method(pipelineClass, "builder", 1).invoke(null, Array.newInstance(snippetClass, 0));
+		Class<?> type = builder.getClass();
+
+		Method withLayout = type.getMethod("withBindGroupLayout", BindGroupLayout.class);
+		withLayout.invoke(builder, BindGroupLayouts.GLOBALS);
+		withLayout.invoke(builder, BindGroupLayouts.PROJECTION);
+		withLayout.invoke(builder, BindGroupLayouts.DYNAMIC_TRANSFORMS);
+		type.getMethod("withVertexShader", Identifier.class).invoke(builder, id("core/tint"));
+		type.getMethod("withFragmentShader", String.class).invoke(builder, "core/position_color");
+		method(type, "withVertexBinding", 2).invoke(builder, 0, format());
+		type.getMethod("withPrimitiveTopology", PrimitiveTopology.class).invoke(builder, PrimitiveTopology.QUADS);
+		// Faces away from the player cost nothing
+		type.getMethod("withCull", boolean.class).invoke(builder, true);
+		if (stage == null) {
+			type.getMethod("withColorTargetState", ColorTargetState.class).invoke(builder, new ColorTargetState(BlendFunction.TRANSLUCENT));
+			type.getMethod("withDepthStencilState", DepthStencilState.class).invoke(builder, new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false));
+		} else {
+			Class<?> pipelines = find("net.minecraft.client.renderer.pipeline.RenderPipelines", "net.minecraft.client.renderer.RenderPipelines");
+			type.getMethod("withSnippet", snippetClass).invoke(builder, pipelines.getField("OIT_" + stage.name() + "_SNIPPET").get(null));
+		}
+		String name = stage == null ? "pipeline/tint" : "pipeline/tint_" + stage.name().toLowerCase(java.util.Locale.ROOT);
+		type.getMethod("withLocation", Identifier.class).invoke(builder, id(name));
+		return type.getMethod("build").invoke(builder);
+	}
+
+	/** One {@link Corner}. */
+	private static Object format() throws ReflectiveOperationException {
+		Class<?> formatClass = find("com.mojang.blaze3d.vertex.VertexFormat", "com.mojang.renderpearl.api.vertex.VertexFormat");
+		Object builder = formatClass.getMethod("builder", int.class).invoke(null, 0);
+		builder.getClass().getMethod("addAttribute", String.class, GpuFormat.class).invoke(builder, "Corner", GpuFormat.RG32_UINT);
+		return builder.getClass().getMethod("build").invoke(builder);
+	}
+
+	private static Identifier id(String path) {
+		return Identifier.fromNamespaceAndPath(RightsHandClient.ID, path);
+	}
+
+	private static Class<?> find(String name, String otherName) throws ClassNotFoundException {
+		try {
+			return Class.forName(name);
+		} catch (ClassNotFoundException e) {
+			return Class.forName(otherName);
+		}
+	}
+
+	private static Method method(Class<?> type, String name, int parameters) throws NoSuchMethodException {
+		for (Method method : type.getMethods()) {
+			if (method.getName().equals(name) && method.getParameterCount() == parameters) return method;
+		}
+		throw new NoSuchMethodException(type.getName() + "." + name);
+	}
+}

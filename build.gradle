@@ -1,0 +1,94 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+// Dependencies per supported Minecraft version
+def targets = [
+	'26.3'  : [fabricApi: '0.170.0+26.3', modmenu: '21.0.3', sodium: 'mc26.3-0.9.4-fabric'],
+	'26.4.1': [fabricApi: '0.170.1+26.4.1', modmenu: '22.0.0-rc.3', sodium: 'mc26.4-0.9.4-fabric']
+]
+def target = targets[project.mc]
+if (target == null) throw new GradleException("Unsupported -Pmc=${project.mc}, choose one of ${targets.keySet()}")
+
+// Keep the outputs of the versions apart so both can be tested one after the other.
+layout.buildDirectory = file("build/${project.mc}")
+
+repositories {
+	maven {
+		name = 'TerraformersMC'
+		url = 'https://maven.terraformersmc.com/'
+		content { includeGroup 'com.terraformersmc' }
+	}
+	maven {
+		name = 'Modrinth'
+		url = 'https://api.modrinth.com/maven'
+		content { includeGroup 'maven.modrinth' }
+	}
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"rightshand" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+// End-to-end test against a running Paper server with WorldGuard, see README.md
+afterEvaluate {
+	loom.runs.named('clientGameTest') {
+		runDir = "build/${project.mc}/run/clientGameTest"
+		programArgs '--username', 'Tester'
+		vmArg '-Dfabric.client.gametest.disableNetworkSynchronizer=true'
+		vmArg "-Drightshand.port=${project.findProperty('testPort') ?: 0}"
+		if (project.hasProperty('simpleOverlay')) vmArg '-Drightshand.simpleOverlay=true'
+		vmArg "-Drightshand.pictures=${project.hasProperty('testPictures') ? project.testPictures ?: 'items,hands,extra,overlay' : ''}"
+	}
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'rightshand-test'
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.mc}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${target.fabricApi}"
+
+	// Optional at runtime: adds the settings button to the Mod Menu list
+	clientCompileOnly "com.terraformersmc:modmenu:${target.modmenu}"
+	gametestImplementation("com.terraformersmc:modmenu:${target.modmenu}") { transitive = false }
+	// -PwithSodium tests together with Sodium
+	if (project.hasProperty('withSodium')) gametestRuntimeOnly "maven.modrinth:sodium:${target.sodium}"
+
+	testImplementation platform('org.junit:junit-bom:5.13.4')
+	testImplementation 'org.junit.jupiter:junit-jupiter'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	testImplementation sourceSets.client.output
+}
+
+processClientResources {
+	def version = project.version
+	inputs.property 'version', version
+	filesMatching('fabric.mod.json') { expand 'version': version }
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = 'UTF-8'
+}
+
+test { useJUnitPlatform() }
+
+base { archivesName = 'rights-hand' }
+
+jar { from('LICENSE') }
