@@ -6,22 +6,29 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * What the optional server plugin tells. It knows everything the mod otherwise has to ask for or guess, and sends every
- * change by itself. Of the owners and members only this player is mentioned.
+ * change by itself.
  *
  * <p>The formats belong to the channels and are written by the class {@code Messages} of the plugin. A different format
- * needs a channel with a new number. The old one has numbers instead of the names of regions.
+ * needs a channel with a new number. The first one has numbers instead of the names of regions, and only the last one tells
+ * the names of owners and members.
  */
 public final class ServerRegions {
-	/** The part after "rightshand:". */
-	public static final String OLD_CHANNEL = "v1";
-	public static final String CHANNEL = "v2";
+	/** The channels are called "rightshand:v" and then one of these. */
+	public static final int NUMBERS = 1;
+	public static final int NAMES = 2;
+	public static final int PEOPLE = 3;
+
+	/** Everybody may build everywhere, not only this player. */
+	private static final int EVERYBODY = 2;
 
 	/** Another world: everything from before is worthless. */
 	private static final int START = 0;
@@ -39,7 +46,7 @@ public final class ServerRegions {
 	private static final Region.Group[] GROUPS = Region.Group.values();
 	private static final Region.Type[] TYPES = Region.Type.values();
 	/** Stands for all owners and members that are not this player. */
-	private static final Domain OTHERS = new Domain(Set.of("?"), Set.of());
+	private static final Domain OTHERS = new Domain(Set.of(Domain.SOMEBODY), Set.of());
 
 	public enum Pull {
 		NONE, RUNNING, DONE, REFUSED, FAILED
@@ -67,6 +74,9 @@ public final class ServerRegions {
 	private int centerZ;
 	/** How far around the center every region is known, or -1. */
 	private int radius;
+	/** Whether the owners and members are told by name. */
+	private boolean people;
+	private boolean everybody;
 
 	public ServerRegions() {
 		this.reset();
@@ -102,8 +112,8 @@ public final class ServerRegions {
 		boolean last = in.readBoolean();
 		this.pullNews = now;
 		for (int i = count(in, 1); i > 0; i--) {
-			RegionMap.ExactRegion region = region(in, new Domain(Set.of(player), Set.of()));
-			this.pulled.put(region.region().id(), region);
+			RegionMap.ExactRegion region = region(in, player);
+			this.pulled.put(region.region().id(), withoutPeople(region, player));
 		}
 		if (!last) return;
 		if (this.seen != null) this.seen.replace(SeenRegions.stable(this.pulled.values(), this.pulled));
@@ -124,12 +134,12 @@ public final class ServerRegions {
 	}
 
 	/**
-	 * @param names  whether regions have names, which depends on the channel
+	 * @param format the number of the channel
 	 * @param player the UUID of the player
 	 * @return whether this starts another world
 	 */
-	public boolean accept(byte[] message, boolean names, String player, long now) throws IOException {
-		Input in = new Input(message, names);
+	public boolean accept(byte[] message, int format, String player, long now) throws IOException {
+		Input in = new Input(message, format);
 		int type = in.readUnsignedByte();
 		switch (type) {
 			case START -> {
@@ -158,12 +168,12 @@ public final class ServerRegions {
 
 	private void update(Input in, String player) throws IOException {
 		boolean last = in.readBoolean();
-		boolean bypass = in.readBoolean();
+		int free = in.readUnsignedByte();
 		int x = in.readInt();
 		int z = in.readInt();
 		int radius = in.readInt();
-		for (int i = count(in, in.names ? 2 : 4); i > 0; i--) this.removed.add(in.readId());
-		for (int i = count(in, 1); i > 0; i--) this.changed.add(region(in, new Domain(Set.of(player), Set.of())));
+		for (int i = count(in, in.format == NUMBERS ? 4 : 2); i > 0; i--) this.removed.add(in.readId());
+		for (int i = count(in, 1); i > 0; i--) this.changed.add(region(in, player));
 		if (!last) return;
 
 		List<RegionMap.ExactRegion> gone = this.removed.stream().filter(this.live::containsKey).map(this.live::get).toList();
@@ -173,10 +183,12 @@ public final class ServerRegions {
 			this.seen.add(outOfSight);
 		}
 		this.live.keySet().removeAll(this.removed);
-		for (RegionMap.ExactRegion region : this.changed) this.live.put(region.region().id(), region);
+		for (RegionMap.ExactRegion region : this.changed) this.live.put(region.region().id(), withoutPeople(region, player));
 		this.seenVersion++;
 
-		this.map.update(this.changed, this.removed, bypass);
+		this.map.update(this.changed, this.removed, free != 0);
+		this.everybody = free == EVERYBODY;
+		this.people = in.format == PEOPLE;
 		this.changed.clear();
 		this.removed.clear();
 		this.centerX = x;
@@ -185,26 +197,26 @@ public final class ServerRegions {
 	}
 
 	private static final class Input extends DataInputStream {
-		private final boolean names;
+		private final int format;
 
-		private Input(byte[] message, boolean names) {
+		private Input(byte[] message, int format) {
 			super(new ByteArrayInputStream(message));
-			this.names = names;
+			this.format = format;
 		}
 
 		private String readId() throws IOException {
-			if (this.names) return this.readUTF();
+			if (this.format != NUMBERS) return this.readUTF();
 			int number = this.readInt();
 			return number == GLOBAL ? Region.GLOBAL_ID : Region.NAMELESS + number;
 		}
 	}
 
-	private static RegionMap.ExactRegion region(Input in, Domain me) throws IOException {
+	private static RegionMap.ExactRegion region(Input in, String player) throws IOException {
 		String id = in.readId();
 		Region.Type type = entry(TYPES, in.readUnsignedByte());
 		int priority = in.readInt();
-		Domain owners = domain(in.readUnsignedByte(), me);
-		Domain members = domain(in.readUnsignedByte(), me);
+		Domain owners = domain(in, player);
+		Domain members = domain(in, player);
 
 		Map<String, Region.StateFlag> flags = new HashMap<>();
 		for (String name : FLAGS) {
@@ -213,7 +225,7 @@ public final class ServerRegions {
 			if (value > 0) flags.put(name, new Region.StateFlag((value & 1) == 0, entry(GROUPS, (value - 1) / 2)));
 		}
 		List<String> parents = new ArrayList<>();
-		for (int i = count(in, in.names ? 2 : 4); i > 0; i--) parents.add(in.readId());
+		for (int i = count(in, in.format == NUMBERS ? 4 : 2); i > 0; i--) parents.add(in.readId());
 
 		int[] bounds = new int[6];
 		if (type != Region.Type.GLOBAL) for (int i = 0; i < 6; i++) bounds[i] = in.readInt();
@@ -226,9 +238,27 @@ public final class ServerRegions {
 				bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]), corners);
 	}
 
-	/** @param value 0 for nobody, 1 for others, 2 if the player is one of them */
-	private static Domain domain(int value, Domain me) {
-		return value == 0 ? Domain.EMPTY : value == 1 ? OTHERS : me;
+	private static Domain domain(Input in, String player) throws IOException {
+		// 0 for nobody, 1 for others, 2 if the player is one of them
+		int share = in.readUnsignedByte();
+		if (in.format != PEOPLE) return share == 0 ? Domain.EMPTY : share == 1 ? OTHERS : new Domain(Set.of(player), Set.of());
+		Set<String> people = new HashSet<>();
+		if (in.readBoolean()) people.add(Domain.SOMEBODY);
+		for (int i = count(in, 2); i > 0; i--) people.add(in.readUTF().toLowerCase(Locale.ROOT));
+		if (share == 2) people.add(player);
+		return new Domain(people, Set.of());
+	}
+
+	/** Who the others are does not matter for the maps, so it is not kept there. */
+	private static RegionMap.ExactRegion withoutPeople(RegionMap.ExactRegion exact, String player) {
+		Region region = exact.region();
+		return new RegionMap.ExactRegion(new Region(region.id(), region.type(), region.priority(), region.parents(), region.flags(),
+				withoutPeople(region.owners(), player), withoutPeople(region.members(), player),
+				region.minX(), region.minY(), region.minZ(), region.maxX(), region.maxY(), region.maxZ()), exact.corners());
+	}
+
+	private static Domain withoutPeople(Domain domain, String player) {
+		return domain.isEmpty() ? Domain.EMPTY : domain.players().contains(player) ? new Domain(Set.of(player), Set.of()) : OTHERS;
 	}
 
 	/** Reads how many entries follow, and does not believe more than fit into the rest of the message. */
@@ -287,6 +317,12 @@ public final class ServerRegions {
 
 	public Rights rights(int x, int y, int z, PlayerIdentity player, Right right) {
 		return this.map.rights(this.map.known(x, y, z), player, right);
+	}
+
+	/** Whether another player surely has no rights somewhere. Old versions of the plugin do not tell enough about most regions. */
+	public boolean denies(int x, int y, int z, PlayerIdentity other, Right right) {
+		if (!this.covers(x, z) || this.everybody || this.map.bypass() && !this.people) return false;
+		return this.map.denies(this.map.known(x, y, z), other, right, this.people);
 	}
 
 	public RegionMap map() {

@@ -9,6 +9,9 @@ import java.util.regex.Pattern;
 public record Domain(Set<String> players, Set<String> groups) {
 	public static final Domain EMPTY = new Domain(Set.of(), Set.of());
 
+	/** Stands for people whose names are not known. */
+	static final String SOMEBODY = "?";
+
 	private static final Pattern BUTTONS = Pattern.compile("\\s*\\[(?:Add|Rem|Clr)]");
 
 	/** Parses for example {@code Steve, Alex*, uuid:1234; g:builders, g:vip [Add] [Rem] [Clr]}. */
@@ -20,8 +23,10 @@ public record Domain(Set<String> players, Set<String> groups) {
 		Set<String> groups = new HashSet<>();
 		for (String part : list.split("[,;]")) {
 			String entry = part.trim().toLowerCase(Locale.ROOT);
-			if (entry.isEmpty() || entry.contains(" unknown uuid")) continue;
-			if (entry.startsWith("g:")) {
+			if (entry.isEmpty()) continue;
+			if (entry.contains(" unknown uuid")) {
+				players.add(SOMEBODY);
+			} else if (entry.startsWith("g:")) {
 				groups.add(entry.substring(2));
 			} else {
 				if (entry.startsWith("name:") || entry.startsWith("uuid:")) entry = entry.substring(5);
@@ -38,6 +43,11 @@ public record Domain(Set<String> players, Set<String> groups) {
 			if (this.groups.contains(group)) return true;
 		}
 		return false;
+	}
+
+	/** Whether another player can be one of them. The groups of others are never known. */
+	boolean mayContain(PlayerIdentity other) {
+		return !this.groups.isEmpty() || this.players.contains(SOMEBODY) || this.contains(other);
 	}
 
 	public boolean isEmpty() {

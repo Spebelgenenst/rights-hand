@@ -23,7 +23,7 @@ class SeenRegionsTest {
 	private record Plot(int number, int owner, int priority, int x, int[] parents) { }
 
 	private void start() throws IOException {
-		this.regions.accept(new byte[] {0}, false, ID, 0);
+		this.regions.accept(new byte[] {0}, ServerRegions.NUMBERS, ID, 0);
 		this.regions.remember(this.seen);
 	}
 
@@ -34,7 +34,7 @@ class SeenRegionsTest {
 		out.writeByte(3);
 		out.writeBoolean(last);
 		write(out, plots);
-		this.regions.accept(bytes.toByteArray(), false, ID, 0);
+		this.regions.accept(bytes.toByteArray(), ServerRegions.NUMBERS, ID, 0);
 	}
 
 	private void update(int x, int[] removed, Plot... plots) throws IOException {
@@ -46,7 +46,7 @@ class SeenRegionsTest {
 		for (int number : new int[] {x, 0, RADIUS, removed.length}) out.writeInt(number);
 		for (int number : removed) out.writeInt(number);
 		write(out, plots);
-		this.regions.accept(bytes.toByteArray(), false, ID, 0);
+		this.regions.accept(bytes.toByteArray(), ServerRegions.NUMBERS, ID, 0);
 	}
 
 	private static void write(DataOutputStream out, Plot... plots) throws IOException {
@@ -156,7 +156,7 @@ class SeenRegionsTest {
 	void pullsThatDoNotWork() throws IOException {
 		this.start();
 		this.regions.startPull(0);
-		this.regions.accept(new byte[] {4}, false, ID, 0);
+		this.regions.accept(new byte[] {4}, ServerRegions.NUMBERS, ID, 0);
 		assertEquals(ServerRegions.Pull.REFUSED, this.regions.pull(0));
 		this.regions.startPull(0);
 		assertEquals(ServerRegions.Pull.FAILED, this.regions.pull(60_000));

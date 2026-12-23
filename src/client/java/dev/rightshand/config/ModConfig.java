@@ -102,6 +102,8 @@ public final class ModConfig {
 	public int blocksBetweenChecks = 32;
 	public int minutesUntilRecheck = 120;
 	public int denyMessageSeconds = 60;
+	/** Other players look like the own one in third person. */
+	public boolean otherPlayers = true;
 	/** Hides the hands in adventure mode as well, no matter what the regions say. */
 	public boolean hideInAdventure = true;
 	/** Your permission groups, comma separated. The client cannot find them out by itself. */

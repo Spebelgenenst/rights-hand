@@ -4,10 +4,11 @@
 
 1. [Getting started](getting-started.md): install, first steps, keys and commands
 2. [Settings](settings.md): every setting, both profiles and the settings file
-3. [Overlay](overlay.md): colors, grid, land without a region, frame rate
-4. [Maps and names](maps.md): Xaero's Minimap and World Map
-5. [Fetch all regions](pull.md): `/rightshand pull` and its permissions
-6. [Problems and limits](troubleshooting.md): when something looks wrong
+3. [Other players](other-players.md): when they lose their hands
+4. [Overlay](overlay.md): colors, grid, land without a region, frame rate
+5. [Maps and names](maps.md): Xaero's Minimap and World Map
+6. [Fetch all regions](pull.md): `/rightshand pull` and its permissions
+7. [Problems and limits](troubleshooting.md): when something looks wrong
 
 **For those who want to know more**
 
@@ -15,4 +16,4 @@
 - [Server plugin](server-plugin.md): what the optional plugin changes
 - [Development](development.md): build, code and tests
 
-These pages describe version 1.6.0.
+These pages describe version 1.7.0.

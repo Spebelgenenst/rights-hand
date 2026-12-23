@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * The part of WorldGuard's {@code FlagValueCalculator} that decides about building, applied to the
@@ -14,14 +15,19 @@ import java.util.Set;
  */
 public final class RightsCalculator {
 	private final Map<String, Region> known;
-	private final PlayerIdentity player;
+	/** Whether the player is one of the owners or members. */
+	private final Predicate<Domain> belongs;
 	/** Highest priority first, children before their parents, the global region last. */
 	private final List<Region> applicable;
 
 	/** @param known every known region of the world by id, must include all parents of {@code here} */
 	public RightsCalculator(Map<String, Region> known, List<Region> here, PlayerIdentity player) {
+		this(known, here, (Domain domain) -> domain.contains(player));
+	}
+
+	RightsCalculator(Map<String, Region> known, List<Region> here, Predicate<Domain> belongs) {
 		this.known = known;
-		this.player = player;
+		this.belongs = belongs;
 		this.applicable = new ArrayList<>(here);
 		this.applicable.sort(Comparator.comparingInt(Region::priority).reversed()
 				.thenComparing(Comparator.comparingInt((Region region) -> region.parents().size()).reversed()));
@@ -131,8 +137,8 @@ public final class RightsCalculator {
 	}
 
 	private Region.Association ownAssociation(Region region) {
-		if (region.owners().contains(this.player)) return Region.Association.OWNER;
-		return region.members().contains(this.player) ? Region.Association.MEMBER : Region.Association.NON_MEMBER;
+		if (this.belongs.test(region.owners())) return Region.Association.OWNER;
+		return this.belongs.test(region.members()) ? Region.Association.MEMBER : Region.Association.NON_MEMBER;
 	}
 
 	private static Region.Association strongest(Region.Association a, Region.Association b) {

@@ -45,11 +45,16 @@ Everything is in `config/rightshand/` in your game folder. Regions are in `regio
 | File | |
 |---|---|
 | `config.json` | Your [settings](settings.md#the-settings-file) |
-| `regions/<server>.json` | Regions from `/rg i` |
+| `regions/<server>.json` | Regions from `/rg i`, with their owners and members |
 | `regions/<server>.answers.json` | Where and when the server was asked |
 | `regions/<server>.seen.json` | Regions from the server plugin, for the maps. Up to 20,000 per dimension |
 
 To forget everything about a server, delete its three files while the game is closed.
+
+## Other players
+
+The owners and members in the replies also tell which [other players](other-players.md) have rights somewhere. This needs no
+further commands.
 
 ## What it sends
 

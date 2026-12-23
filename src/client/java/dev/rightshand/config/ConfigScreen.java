@@ -61,6 +61,7 @@ public final class ConfigScreen extends OptionsSubScreen {
 		this.addView(config.firstPerson);
 		this.list.addHeader(Component.translatable("rightshand.header.third_person"));
 		this.addView(config.thirdPerson);
+		this.list.addBig(toggle("other_players", config.otherPlayers, value -> config.otherPlayers = value));
 
 		this.list.addHeader(Component.translatable("rightshand.header.overlay"));
 		AbstractWidget global = toggle("overlay_global", config.overlayGlobal, value -> config.overlayGlobal = value).createButton(this.options);
