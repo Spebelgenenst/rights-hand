@@ -1,0 +1,11 @@
+{
+	"schemaVersion": 1,
+	"id": "rightshand-test",
+	"version": "1.0.0",
+	"name": "Rights Hand Test",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": ["dev.rightshand.test.ServerTest"]
+	},
+	"depends": { "rightshand": "*" }
+}
