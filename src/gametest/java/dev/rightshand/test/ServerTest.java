@@ -4,6 +4,10 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.rightshand.RightsHandClient;
 import dev.rightshand.config.ConfigScreen;
 import dev.rightshand.config.ModConfig;
+import dev.rightshand.config.ServerList;
+import dev.rightshand.map.MapAreas;
+import dev.rightshand.map.MapMods;
+import dev.rightshand.region.RegionColor;
 import dev.rightshand.region.RegionTracker;
 import dev.rightshand.region.Rights;
 import dev.rightshand.render.AreaOverlay;
@@ -50,16 +54,57 @@ public final class ServerTest implements FabricClientGameTest {
 				.filter(entry -> entry.getProvider().getMetadata().getId().equals(RightsHandClient.ID))
 				.anyMatch(entry -> this.context.computeOnClient(minecraft -> entry.getEntrypoint().getModConfigScreenFactory().create(new TitleScreen()) instanceof ConfigScreen)));
 		this.log("MODMENU-OK");
+		this.configure(config -> { });
 		this.join(address);
 		this.rcon.run("gamemode survival Tester");
 		this.rcon.run("clear Tester");
 
 		String plugin = System.getProperty("rightshand.plugin", "");
 		if (!plugin.isEmpty()) {
+			this.checkPluginPull(plugin.equals("nearby"));
+			this.checkHidden(plugin.equals("nearby"));
+			if (!System.getProperty("rightshand.config", "").isEmpty()) this.checkSwitchedOff(address);
 			this.checkPlugin(plugin.equals("nearby"));
+			if (MapMods.isInstalled()) {
+				this.leave();
+				this.join(address);
+				this.await("the plugin after joining again", RightsHandClient::hasServerPlugin);
+				this.checkMaps(true);
+				this.checkRegions();
+			}
 			this.leave();
 			this.context.setScreen(TitleScreen::new);
 			this.log("PLUGIN-PASSED");
+			return;
+		}
+		if (System.getProperty("rightshand.pictures", "").contains("only-maps")) {
+			this.visitRegions();
+			this.checkServers(address);
+			if (MapMods.isInstalled()) this.checkMaps(false);
+			this.checkPull();
+			this.leave();
+			this.context.setScreen(TitleScreen::new);
+			this.log("MAPS-PASSED");
+			return;
+		}
+		if (System.getProperty("rightshand.pictures", "").contains("only-settings")) {
+			this.visitRegions();
+			this.checkGlobal();
+			this.checkMergedSettings();
+			this.checkSettings();
+			this.leave();
+			this.context.setScreen(TitleScreen::new);
+			this.log("SETTINGS-PASSED");
+			return;
+		}
+		if (System.getProperty("rightshand.pictures", "").contains("only-regions")) {
+			this.visitRegions();
+			this.checkRegions();
+			this.takeArmorPictures();
+			this.checkWalking(address);
+			this.leave();
+			this.context.setScreen(TitleScreen::new);
+			this.log("REGIONS-PASSED");
 			return;
 		}
 		if (System.getProperty("rightshand.pictures", "").contains("only-overlay")) {
@@ -103,9 +148,17 @@ public final class ServerTest implements FabricClientGameTest {
 		if (pictures.contains("extra")) this.takeExtraPictures();
 		this.configure(config -> { });
 
+		this.checkServers(address);
+		if (MapMods.isInstalled()) this.checkMaps(false);
+		this.configure(config -> { });
+		this.teleport(24, 0);
+		this.pause(12);
 		this.checkOverlay();
 		this.checkCliffs();
 		this.checkOverlaps();
+		this.checkRegions();
+		this.takeArmorPictures();
+		this.checkWalking(address);
 
 		// The chosen hands
 		this.checkHands("main", ModConfig.Hands.MAIN, 0, 1);
@@ -180,35 +233,7 @@ public final class ServerTest implements FabricClientGameTest {
 		this.expect("protected wilderness", -6, Rights.DENIED);
 		this.rcon.run("rg flag -w world __global__ passthrough");
 
-		this.context.setScreen(() -> new ConfigScreen(null));
-		this.pause(5);
-		this.context.takeScreenshot("settings");
-		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -20));
-		this.pause(5);
-		this.context.takeScreenshot("settings_middle");
-		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -100));
-		this.pause(5);
-		this.context.takeScreenshot("settings_bottom");
-
-		// Reset, then done
-		this.context.runOnClient(minecraft -> {
-			RightsHandClient.config().firstPerson.handOpacity = 55;
-			RightsHandClient.config().hands = ModConfig.Hands.BOTH;
-			RightsHandClient.config().myGroups = "vip";
-		});
-		this.context.clickScreenButton("controls.reset");
-		this.pause(3);
-		this.context.runOnClient(minecraft -> {
-			ModConfig stored = ModConfig.load();
-			for (ModConfig config : new ModConfig[] {RightsHandClient.config(), stored}) {
-				this.check("reset", config.firstPerson.handOpacity == 0 && config.hands == ModConfig.Hands.MAIN && config.myGroups.isEmpty());
-			}
-			this.check("still in the settings", minecraft.gui.screen() instanceof ConfigScreen);
-		});
-		this.context.clickScreenButton("gui.done");
-		this.pause(3);
-		this.check("done closes", this.context.computeOnClient(minecraft -> minecraft.gui.screen() == null));
-		this.log("RESET-OK");
+		this.checkSettings();
 
 		// Bob's region was saved while its build flag was changed
 		this.teleport(24, 0);
@@ -220,6 +245,10 @@ public final class ServerTest implements FabricClientGameTest {
 
 		this.leave();
 		this.checkStored("mine", "bobs", "plot", "triangle");
+
+		this.join(address);
+		this.checkPull();
+		this.leave();
 
 		// Joining again brings back regions we are not even near
 		this.join(address);
@@ -244,6 +273,176 @@ public final class ServerTest implements FabricClientGameTest {
 	}
 
 	/** With the optional plugin on the server. @param nearby whether it tells about regions the player has not been in */
+	/** The region "far" is 5000 blocks away. */
+	private void checkPluginPull(boolean nearby) {
+		this.configure(config -> config.overlay = true);
+		this.rcon.run("deop Tester");
+		boolean luckPerms = this.rcon.run("plugins").contains("LuckPerms");
+		this.log("LUCKPERMS " + luckPerms);
+		String[] permission = luckPerms
+				? new String[] {"lp user Tester permission set rightshand.pull true", "lp user Tester permission unset rightshand.pull"}
+				: new String[] {"op Tester", "deop Tester"};
+		this.rcon.run(permission[1]);
+		this.await("the plugin", () -> RightsHandClient.hasServerPlugin() && RightsHandClient.serverRegions().covers(0, 0));
+		this.pause(20);
+		this.check("not everything is known yet", !this.knowsFar());
+		int before = this.pluginRegions();
+		this.pluginPull("refused");
+		this.check("needs the permission", !this.knowsFar());
+
+		this.rcon.run(permission[0]);
+		this.pause(40);
+		this.pluginPull("done");
+		this.check("everything is known", this.knowsFar());
+		this.check("regions nobody visited are in the overlay: " + before + ", " + this.pluginRegions(), this.pluginRegions() >= 9);
+		// Other updates do not forget it again
+		this.teleport(60, 12);
+		this.pause(40);
+		this.check("still known", this.knowsFar());
+		if (MapMods.isInstalled()) this.await("far away on the map", () -> this.map(5005, 0) != 0);
+
+		this.rcon.run(permission[1]);
+		this.pause(60);
+		this.check("as before without the permission: " + this.pluginRegions(), this.pluginRegions() >= 9 == nearby);
+		this.rcon.run("tp Tester -6 -60 0");
+		this.pause(20);
+		this.log("PLUGIN-PULL");
+	}
+
+	private boolean knows(String id) {
+		return this.context.computeOnClient(minecraft -> RightsHandClient.serverRegions().everSeen().stream().anyMatch(region -> region.region().id().equals(id) || region.region().parents().contains(id)));
+	}
+
+	private void checkHidden(boolean nearby) {
+		this.configure(config -> {
+			config.overlay = true;
+			config.overlayOwn = true;
+			config.showNotice = true;
+		});
+		for (int x : new int[] {24, 45}) {
+			this.teleport(x, 0);
+			this.pause(15);
+			this.context.takeScreenshot("name_" + x);
+		}
+		this.teleport(54, 0);
+		this.await("known by name", () -> this.knows("city") && this.knows("plot") && this.rights() == Rights.ALLOWED);
+		this.pause(10);
+		this.context.takeScreenshot("name_54");
+		this.teleport(45, 0);
+		this.await("the city", () -> this.rights() == Rights.DENIED);
+
+		this.rcon.run("rg flag -w world city rightshand-hide true");
+		this.await("hidden with its child", () -> !this.knows("city") && !this.knows("plot") && this.rights() == Rights.ALLOWED);
+		this.check("but the server still protects it", !this.canReallyBreak(45, 1));
+		this.pause(100);
+		this.check("a refusal tells nothing", this.rights() == Rights.ALLOWED && !this.knows("city"));
+
+		// The child may be seen, but not whose child it is
+		this.rcon.run("rg flag -w world plot rightshand-hide false");
+		this.await("only the child", () -> this.knows("plot") && !this.knows("city"));
+		this.teleport(54, 0);
+		this.await("rights in the child", () -> this.rights() == Rights.ALLOWED);
+
+		// Operators are no exception
+		this.rcon.run("op Tester");
+		this.pause(40);
+		this.pluginPull("hidden");
+		this.check("not even when fetching everything", this.knowsFar() && !this.knows("city"));
+		this.rcon.run("deop Tester");
+		this.rcon.run("rg flag -w world plot rightshand-hide");
+		this.rcon.run("rg flag -w world city rightshand-hide");
+		this.teleport(45, 0);
+		this.await("visible again", () -> this.knows("city") && this.rights() == Rights.DENIED);
+		this.configure(config -> { });
+		this.log("PLUGIN-HIDDEN");
+	}
+
+	/** Changes the config.yml of the plugin, and puts it back. */
+	private void checkSwitchedOff(String address) {
+		java.nio.file.Path file = java.nio.file.Path.of(System.getProperty("rightshand.config"));
+		boolean luckPerms = this.rcon.run("plugins").contains("LuckPerms");
+		String original;
+		try {
+			original = java.nio.file.Files.readString(file);
+			String text = original.replaceAll("(?m)^(enabled|disabled-worlds):.*\\R?", "");
+			this.configure(config -> {
+				config.overlay = true;
+				config.overlayOwn = true;
+			});
+			this.teleport(24, 0);
+			this.await("the overlay", () -> AreaOverlay.size()[0] > 0);
+			try {
+				java.nio.file.Files.writeString(file, text + "\nenabled: maybe\n");
+				this.log(this.rcon.run("rightshand-server reload"));
+				this.pause(30);
+				this.check("a broken file changes nothing", this.rights() == Rights.DENIED);
+
+				java.nio.file.Files.writeString(file, text + "\ndisabled-worlds: [World, nowhere]\n");
+				this.log(this.rcon.run("rightshand-server reload"));
+				this.await("switched off", RightsHandClient::isOffByServer);
+				this.pause(5);
+				this.checkNothing("switched off");
+				this.context.setScreen(() -> new ConfigScreen(null));
+				this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -100));
+				this.pause(5);
+				this.context.takeScreenshot("settings_off");
+				this.context.clickScreenButton("gui.done");
+				this.pluginPull("off");
+
+				this.rcon.run("execute in minecraft:the_nether run tp Tester 24 100 0");
+				this.await("on in another world", () -> !RightsHandClient.isOffByServer() && RightsHandClient.hasServerPlugin() && this.rights() == Rights.ALLOWED);
+				this.rcon.run("execute in minecraft:overworld run tp Tester 24.5 -60 0.5");
+				this.await("off again", RightsHandClient::isOffByServer);
+
+				this.rcon.run(luckPerms ? "lp user Tester permission set rightshand.bypass true" : "op Tester");
+				this.await("bypass", () -> !RightsHandClient.isOffByServer() && this.rights() != Rights.UNKNOWN);
+				this.rcon.run(luckPerms ? "lp user Tester permission unset rightshand.bypass" : "deop Tester");
+				this.await("no bypass anymore", RightsHandClient::isOffByServer);
+
+				// Whoever joins must not see or send anything before the server says no
+				this.leave();
+				this.log("OFF-JOIN");
+				this.context.runOnClient(minecraft -> RightsHandClient.serverRegions().reset());
+				this.join(address);
+				for (int i = 0; i < 60; i++) {
+					this.checkNothing("after joining");
+					this.pause(1);
+				}
+				this.check("still off", this.context.computeOnClient(minecraft -> RightsHandClient.isOffByServer()));
+				this.log("OFF-JOINED");
+				java.nio.file.Files.writeString(file, text + "\nenabled: false\n");
+				this.log(this.rcon.run("rightshand-server reload"));
+				this.pause(30);
+				this.checkNothing("whole server");
+			} finally {
+				java.nio.file.Files.writeString(file, original);
+			}
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
+		this.log(this.rcon.run("rightshand-server reload"));
+		this.await("on again", () -> !RightsHandClient.isOffByServer() && this.rights() == Rights.DENIED && AreaOverlay.size()[0] > 0);
+		this.configure(config -> { });
+		this.log("PLUGIN-OFF");
+	}
+
+	private void checkNothing(String when) {
+		this.check(when + ": rights " + this.rights(), this.rights() == Rights.UNKNOWN);
+		this.check(when + ": no overlay", this.overlaySize()[0] == 0 && this.overlaySize()[2] == 0);
+		this.check(when + ": nothing on the maps", !MapMods.isInstalled() || this.map(24, 0) == 0);
+		this.check(when + ": nothing asked", this.context.computeOnClient(minecraft -> RightsHandClient.tracker().map().regions().isEmpty()));
+	}
+
+	private boolean knowsFar() {
+		return this.context.computeOnClient(minecraft -> RightsHandClient.serverRegions().everSeen().stream().anyMatch(region -> region.region().minX() == 5000));
+	}
+
+	private void pluginPull(String what) {
+		this.context.runOnClient(minecraft -> minecraft.player.connection.sendCommand("rightshand pull"));
+		this.pause(30);
+		this.context.takeScreenshot("plugin_pull_" + what);
+	}
+
 	private void checkPlugin(boolean nearby) {
 		this.configure(config -> { });
 		this.rcon.run("deop Tester");
@@ -363,6 +562,242 @@ public final class ServerTest implements FabricClientGameTest {
 		this.await("joined", () -> this.context.computeOnClient(minecraft -> minecraft.player != null && minecraft.gui.screen() == null));
 	}
 
+	/** The server list works while playing, and hides everything but the hand in adventure mode. */
+	private void checkServers(String address) {
+		this.configure(config -> {
+			config.overlay = true;
+			config.overlayOwn = true;
+		});
+		this.teleport(24, 0);
+		this.await("rights and overlay", () -> this.rights() == Rights.DENIED && this.overlaySize()[0] > 0);
+		this.configure(config -> {
+			config.overlay = true;
+			config.serverMode = ServerList.Mode.ONLY;
+			config.servers = "*.example.com";
+		});
+		this.pause(5);
+		this.check("nothing on other servers", this.rights() == Rights.UNKNOWN && Arrays.equals(new int[4], this.overlaySize()));
+		this.checkVisible("hand on other servers", 1, 1);
+		this.log("SERVERS-OFF");
+		this.teleport(45, 0);
+		this.pause(60);
+		this.log("SERVERS-ON");
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+		this.pause(3);
+		this.check("the key changes nothing here", RightsHandClient.config().overlay);
+		this.context.takeScreenshot("server_not_listed");
+		this.rcon.run("gamemode adventure Tester");
+		this.pause(10);
+		this.checkVisible("adventure on other servers", 0, 1);
+		this.rcon.run("gamemode survival Tester");
+
+		// The button in the settings
+		this.context.setScreen(() -> new ConfigScreen(null));
+		this.clickInList("rightshand.servers.add");
+		this.pause(3);
+		this.check("added: " + RightsHandClient.config().servers, RightsHandClient.config().servers.equals("*.example.com, " + address));
+		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -100));
+		this.pause(3);
+		this.context.takeScreenshot("settings_servers");
+		this.context.clickScreenButton("gui.done");
+		this.await("on again", () -> this.rights() == Rights.DENIED);
+		this.context.setScreen(() -> new ConfigScreen(null));
+		this.clickInList("rightshand.servers.remove");
+		this.context.clickScreenButton("gui.done");
+		this.pause(5);
+		this.check("removed: " + RightsHandClient.config().servers, RightsHandClient.config().servers.equals("*.example.com") && this.rights() == Rights.UNKNOWN);
+		this.configure(config -> {
+			config.serverMode = ServerList.Mode.EXCEPT;
+			config.servers = "127.0.0.*";
+		});
+		this.pause(5);
+		this.check("except listed", this.rights() == Rights.UNKNOWN);
+		this.configure(config -> { });
+		this.await("all servers", () -> this.rights() == Rights.DENIED);
+		this.log("SERVERS-OK");
+	}
+
+	/** @return opacity of the map at a place, 0 for nothing, negative where own regions are */
+	private int map(int x, int z) {
+		int[] colors = this.context.computeOnClient(minecraft -> MapAreas.colors("minecraft:overworld", x >> 4, z >> 4));
+		int color = colors == null ? 0 : colors[(z & 15) << 4 | x & 15];
+		return (color >> 8 & 0xFF) == 0xFF ? color & 0xFF : -(color & 0xFF);
+	}
+
+	/** With Xaero's maps. The pictures show whether they draw it, the rest is checked here. */
+	private void checkMaps(boolean plugin) {
+		this.configure(config -> {
+			config.overlay = true;
+			config.overlayOwn = true;
+			config.overlayTint = 0;
+			config.overlayLine = 0;
+			config.ownTint = 0;
+			config.ownLine = 0;
+		});
+		int tint = Math.round(255 * 0.35F);
+		// Drawing needs the ground around to be loaded and explored
+		this.teleport(60, 12);
+		this.await("maps", () -> this.map(24, 0) == tint && this.map(5, 0) == -tint && this.map(16, 0) == 255 && this.map(15, 0) == -255);
+		this.check("wilderness", this.map(-6, 0) == 0);
+		this.check("plot in the city", this.map(54, 0) == -tint && this.map(45, 0) == tint);
+		this.check("polygon " + this.map(103, 0), this.map(103, 0) == tint && this.map(129, 15) == 0);
+		this.pause(200);
+		this.context.takeScreenshot("map_minimap");
+		this.mapPicture("map_world");
+
+		// The overlay key
+		String[] kinds = {"others", "own", "none"};
+		for (int i = 0; i < 3; i++) {
+			this.context.getInput().pressKey(InputConstants.KEY_H);
+			this.pause(5);
+			this.check(kinds[i] + " on the map", this.map(24, 0) == (i == 0 ? tint : 0) && this.map(5, 0) == (i == 1 ? -tint : 0));
+			if (i < 2) this.mapPicture("map_world_" + kinds[i]);
+		}
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+
+		// Still there from far away
+		this.rcon.run("gamemode creative Tester");
+		this.rcon.run("tp Tester 3000 100 3000");
+		this.pause(60);
+		this.check("remembered", this.map(24, 0) == tint && this.map(5, 0) == -tint);
+		this.rcon.run("execute in minecraft:the_nether run tp Tester 24 100 0");
+		this.pause(60);
+		this.check("remembered in another world", this.map(24, 0) == tint && this.map(5, 0) == -tint);
+		// Also when the maps start again there
+		this.configure(config -> {
+			config.overlay = true;
+			config.overlayOwn = true;
+			config.maps = false;
+		});
+		this.pause(3);
+		this.check("switched off", this.map(24, 0) == 0);
+		this.configure(config -> {
+			config.overlay = true;
+			config.overlayOwn = true;
+		});
+		this.await("switched on in another world", () -> this.map(24, 0) == tint && this.map(5, 0) == -tint);
+		this.rcon.run("execute in minecraft:overworld run tp Tester 60 -60 12");
+		this.pause(40);
+		this.rcon.run("gamemode survival Tester");
+
+		String names = this.context.computeOnClient(minecraft -> {
+			net.minecraft.network.chat.Component text = MapAreas.names("minecraft:overworld", 54, 0);
+			return text == null ? "" : text.getString();
+		});
+		this.check("names: " + names, names.contains("plot, city"));
+
+		this.configure(config -> {
+			config.overlay = true;
+			config.maps = false;
+		});
+		this.pause(5);
+		this.check("switched off", this.map(24, 0) == 0);
+		this.configure(config -> {
+			config.overlay = true;
+			config.mapTint = 0;
+			config.mapLine = 50;
+		});
+		this.await("only lines", () -> this.map(16, 0) == 128 && this.map(24, 0) == 0);
+		this.context.setScreen(() -> new ConfigScreen(null));
+		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -20));
+		this.pause(3);
+		this.context.takeScreenshot("settings_maps");
+		this.context.clickScreenButton("gui.done");
+
+		// Leaving and joining again
+		if (plugin) {
+			this.configure(config -> config.overlay = true);
+			this.leave();
+			this.check("nothing without a server", this.map(24, 0) == 0);
+			this.join("127.0.0.1:" + Integer.getInteger("rightshand.port"));
+			this.rcon.run("tp Tester 3000 100 3000");
+			this.await("remembered after joining again", () -> this.map(24, 0) == tint);
+			this.teleport(24, 0);
+			this.await("the plugin again", () -> this.rights() == Rights.DENIED);
+			this.rcon.run("rg flag -w world bobs build allow");
+			this.await("changes arrive on the map", () -> this.map(24, 0) == 0);
+			this.rcon.run("rg flag -w world bobs build");
+			this.await("changes arrive on the map again", () -> this.map(24, 0) == tint);
+		}
+		this.log("MAPS-OK");
+	}
+
+	/** The command that fetches every region. */
+	private void checkPull() {
+		this.configure(config -> config.overlay = true);
+		this.rcon.run("deop Tester");
+		this.pause(20);
+		this.pullUntil("not permitted");
+
+		for (int i = 0; i < 12; i++) {
+			this.rcon.run("rg define -w world -g pull" + i);
+		}
+		boolean luckPerms = this.rcon.run("plugins").contains("LuckPerms");
+		this.log("LUCKPERMS " + luckPerms);
+		this.rcon.run(luckPerms ? "lp user Tester permission set worldguard.region.list true" : "op Tester");
+		this.pause(20);
+		this.context.runOnClient(minecraft -> RightsHandClient.tracker().changeWorld(new dev.rightshand.region.RegionMap()));
+		this.teleport(-6, 0);
+		this.pullUntil("everything");
+		String ids = this.context.computeOnClient(minecraft -> RightsHandClient.tracker().map().regions().stream().map(dev.rightshand.region.Region::id).sorted().toList().toString());
+		this.log("PULLED " + ids);
+		for (String id : new String[] {"mine", "bobs", "city", "plot", "triangle", "pull11", "__global__"}) this.check(id + " is known", ids.contains(id));
+
+		this.log("PULL-WALK");
+		for (int x : new int[] {5, 24, 45, 54, -6}) {
+			this.teleport(x, 0);
+			this.pause(10);
+			this.check("known at " + x, this.rights() == (x == 24 || x == 45 ? Rights.DENIED : Rights.ALLOWED));
+		}
+		this.log("PULL-WALKED");
+		for (int i = 0; i < 12; i++) this.rcon.run("rg remove -w world pull" + i);
+		this.rcon.run(luckPerms ? "lp user Tester permission unset worldguard.region.list" : "deop Tester");
+		this.pause(20);
+		this.configure(config -> { });
+		this.log("PULL-OK");
+	}
+
+	private void pullUntil(String what) {
+		this.context.runOnClient(minecraft -> minecraft.player.connection.sendCommand("rightshand pull"));
+		for (int i = 0; i < 1500 && this.context.computeOnClient(minecraft -> RightsHandClient.tracker().isPulling()); i++) {
+			this.pause(1);
+			if (i == 150) this.context.takeScreenshot("pull_progress");
+		}
+		this.pause(5);
+		this.context.takeScreenshot("pull_" + what.replace(' ', '_'));
+	}
+
+	private void clickInList(String key) {
+		String text = net.minecraft.network.chat.Component.translatable(key).getString();
+		this.context.runOnClient(minecraft -> {
+			java.util.Deque<net.minecraft.client.gui.components.events.GuiEventListener> open = new java.util.ArrayDeque<>(minecraft.gui.screen().children());
+			while (!open.isEmpty()) {
+				var next = open.pop();
+				if (next instanceof net.minecraft.client.gui.components.events.ContainerEventHandler parent) open.addAll(parent.children());
+				if (next instanceof net.minecraft.client.gui.components.Button button && button.getMessage().getString().equals(text)) {
+					this.check(key + " can be pressed", button.active);
+					button.onPress(null);
+					return;
+				}
+			}
+			throw new AssertionError("No button " + text);
+		});
+	}
+
+	private void mapPicture(String name) {
+		this.context.getInput().pressKey(InputConstants.KEY_M);
+		this.pause(60);
+		String screen = this.context.computeOnClient(minecraft -> String.valueOf(minecraft.gui.screen()));
+		this.check("the world map is open, but " + screen, screen.contains("GuiMap"));
+		// Over the own plot in the city
+		this.context.getInput().setCursorPos(this.context.computeOnClient(minecraft -> minecraft.getWindow().getScreenWidth() / 2.0 - 12),
+				this.context.computeOnClient(minecraft -> minecraft.getWindow().getScreenHeight() / 2.0 - 30));
+		this.pause(10);
+		this.context.takeScreenshot(name);
+		this.context.setScreen(() -> null);
+		this.pause(5);
+	}
+
 	private void leave() {
 		this.context.runOnClient(minecraft -> minecraft.player.connection.getConnection().disconnect(net.minecraft.network.chat.Component.literal("done")));
 		this.pause(20);
@@ -370,7 +805,7 @@ public final class ServerTest implements FabricClientGameTest {
 
 	private java.util.List<java.nio.file.Path> storedFiles() throws java.io.IOException {
 		try (var files = java.nio.file.Files.list(ModConfig.directory().resolve("regions"))) {
-			return files.toList();
+			return files.filter(file -> file.toString().matches(".*[0-9]\\.json")).toList();
 		}
 	}
 
@@ -474,19 +909,310 @@ public final class ServerTest implements FabricClientGameTest {
 		this.rcon.run("gamemode adventure Tester");
 		this.pause(10);
 		this.check("also in adventure mode", this.overlaySize()[0] > 0);
-		this.configure(config -> {
-			config.overlay = true;
-			config.overlayInAdventure = false;
-		});
-		this.pause(10);
-		this.check("not in adventure mode", this.overlaySize()[0] == 0);
-		this.rcon.run("gamemode survival Tester");
-		this.pause(40);
-		this.check("back in survival mode", this.overlaySize()[0] > 0);
+		this.checkGlobal();
 		this.configure(config -> { });
 		this.teleport(24, 0);
 		this.pause(12);
 		this.log("OVERLAPS-OK");
+	}
+
+	private void visitRegions() {
+		this.configure(config -> { });
+		for (int x : new int[] {24, 5, 45, 54, 103}) {
+			this.teleport(x, 0);
+			this.await("region at " + x, () -> this.rights() != Rights.UNKNOWN);
+			this.pause(60);
+		}
+		this.teleport(129, 15);
+		this.await("outside of the polygon", () -> this.rights() == Rights.ALLOWED);
+		this.pause(60);
+	}
+
+	/** The grid, a color for each region, and their names. */
+	private void checkRegions() {
+		this.rcon.run("gamemode spectator Tester");
+		Consumer<ModConfig> grid = config -> {
+			config.overlayOwn = true;
+			config.overlayTint = 0;
+			config.ownTint = 0;
+			config.overlayGrid = 80;
+			config.ownGrid = 80;
+			config.overlayRange = 64;
+		};
+		this.view("grid", 5, -50, 14, -120, 20, grid);
+		int regions = this.shownRegions();
+		this.check("regions with a grid: " + regions, regions >= 4);
+		for (boolean improved : new boolean[] {true, false}) {
+			this.context.runOnClient(minecraft -> minecraft.options.improvedTransparency().set(improved));
+			String suffix = improved ? "" : "_plain";
+			this.view("grid_city" + suffix, 34, -50, 14, -120, 20, grid);
+			this.view("grid_only" + suffix, 34, -50, 14, -120, 20, grid.andThen(config -> config.overlayLine = config.ownLine = 0));
+			// From below the ground everything is hidden, but still there
+			this.view("grid_hidden" + suffix, 20, -62.5, 0, -90, -10, grid);
+			this.view("grid_far" + suffix, 60, 20, 60, 180, 45, grid.andThen(config -> config.overlayRange = 0));
+			this.view("colors" + suffix, 34, -50, 14, -120, 25, config -> {
+				config.overlayColors = ModConfig.Colors.REGIONS;
+				config.regionsTint = 40;
+			});
+		}
+		this.view("grid_polygon", 100, -45, 30, -160, 35, grid);
+		this.view("colors_grid", 34, -50, 14, -120, 20, grid.andThen(config -> {
+			config.overlayColors = ModConfig.Colors.REGIONS;
+			config.regionsGrid = 80;
+			// Do not count
+			config.overlay = config.overlayOwn = false;
+		}));
+		this.check("own shaders", this.context.computeOnClient(minecraft -> dev.rightshand.render.GridOverlay.usesOwnShaders()) != Boolean.getBoolean("rightshand.simpleOverlay"));
+		int[] all = this.overlaySize();
+		this.check("colored " + Arrays.toString(all), all[0] > 0 && all[1] > 0 && all[2] > 0 && all[3] > 0);
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+		this.pause(5);
+		this.check("nothing", !RightsHandClient.config().overlayRegions && this.shownRegions() == 0 && Arrays.equals(new int[4], this.overlaySize()));
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+		this.pause(40);
+		this.check("everything again " + Arrays.toString(this.overlaySize()), Arrays.equals(all, this.overlaySize()) && this.shownRegions() >= regions);
+		this.check("the other settings stay", !RightsHandClient.config().overlay && !RightsHandClient.config().overlayOwn);
+
+		if (MapMods.hasWaypoints()) this.checkNames();
+		this.checkMergedSettings();
+		this.context.clickScreenButton("gui.done");
+		this.rcon.run("gamemode survival Tester");
+		this.log("REGIONS-OK");
+	}
+
+	/** Any button that shows this text at its start. */
+	private net.minecraft.client.gui.components.AbstractButton find(net.minecraft.client.Minecraft minecraft, String key) {
+		String text = net.minecraft.network.chat.Component.translatable(key).getString();
+		java.util.Deque<net.minecraft.client.gui.components.events.GuiEventListener> open = new java.util.ArrayDeque<>(minecraft.gui.screen().children());
+		while (!open.isEmpty()) {
+			var next = open.pop();
+			if (next instanceof net.minecraft.client.gui.components.events.ContainerEventHandler parent) open.addAll(parent.children());
+			if (next instanceof net.minecraft.client.gui.components.AbstractButton button && button.getMessage().getString().startsWith(text)) return button;
+		}
+		throw new AssertionError("No button " + text);
+	}
+
+	/** Joins again and runs through overlapping regions. What is known must never disappear, not even for a moment. */
+	private void checkWalking(String address) {
+		this.leave();
+		this.configure(config -> {
+			config.secondsBetweenCommands = 30;
+			config.blocksBetweenChecks = 32;
+			config.overlay = config.overlayOwn = true;
+		});
+		this.rcon.run("gamemode survival Tester");
+		this.join(address);
+		this.rcon.run("effect give Tester speed 60 3 true");
+		int[][] ways = {{-6, 0, -90}, {80, 0, 90}, {0, 52, -90}, {40, 52, 90}};
+		for (int[] way : ways) {
+			this.rcon.run("tp Tester " + (way[0] + 0.5) + " -60 " + (way[1] + 0.5) + " " + way[2] + " 0");
+			this.pause(20);
+			int before = this.known();
+			this.context.getInput().holdKey(options -> options.keyUp);
+			for (int i = 0; i < 100; i++) {
+				this.pause(1);
+				int now = this.known();
+				this.check("a region is gone at " + this.context.computeOnClient(minecraft -> minecraft.player.position()) + ", " + now + " of " + before, now >= before);
+				before = now;
+			}
+			this.context.getInput().releaseKey(options -> options.keyUp);
+			this.log("WALKED to " + this.context.computeOnClient(minecraft -> minecraft.player.blockPosition().toShortString()) + ", regions " + before);
+		}
+		this.rcon.run("effect clear Tester");
+		this.configure(config -> { });
+		this.teleport(24, 0);
+		this.pause(12);
+		this.log("WALKING-OK");
+	}
+
+	private int known() {
+		return this.context.computeOnClient(minecraft -> RightsHandClient.tracker().areas().regions().size());
+	}
+
+	/** The arms disappear, the armor on them does not. */
+	private void takeArmorPictures() {
+		this.configure(config -> { });
+		this.teleport(24, 0);
+		this.await("no rights", () -> this.rights() == Rights.DENIED);
+		String[] armor = {"head with diamond_helmet", "chest with diamond_chestplate", "legs with diamond_leggings", "feet with diamond_boots"};
+		for (String piece : armor) this.rcon.run("item replace entity Tester armor." + piece);
+		this.rcon.run("item replace entity Tester weapon.mainhand with diamond_sword");
+		this.pause(20);
+		this.camera(CameraType.THIRD_PERSON_FRONT);
+		int[] opacities = {100, 50, 0};
+		for (int opacity : opacities) {
+			this.configure(config -> {
+				config.hands = ModConfig.Hands.BOTH;
+				config.thirdPerson.handOpacity = opacity;
+				config.thirdPerson.itemOpacity = opacity;
+			});
+			this.pause(10);
+			this.context.takeScreenshot("armor_" + opacity);
+		}
+		this.rcon.run("item replace entity Tester armor.chest with air");
+		this.pause(10);
+		this.context.takeScreenshot("armor_none");
+		this.camera(CameraType.FIRST_PERSON);
+		this.rcon.run("clear Tester");
+		this.configure(config -> { });
+		this.log("ARMOR-OK");
+	}
+
+	/** Land without a region is only marked if the setting says so, in every game mode. */
+	private void checkGlobal() {
+		this.rcon.run("rg flag -w world __global__ passthrough deny");
+		// Bob's region with land around it, seen from outside
+		this.configure(config -> config.overlay = config.overlayOwn = true);
+		this.teleport(-6, 0);
+		this.recheck();
+		this.await("locked land", () -> this.rights() == Rights.DENIED);
+		// To stand on for the pictures
+		this.rcon.run("setblock 24 -51 24 barrier");
+		for (String mode : new String[] {"adventure", "survival"}) {
+			this.rcon.run("gamemode " + mode + " Tester");
+			this.configure(config -> config.overlay = config.overlayOwn = true);
+			this.teleport(-6, 0);
+			this.pause(60);
+			int[] regions = this.overlaySize();
+			this.check("regions in " + mode + " " + Arrays.toString(regions), regions[0] > 0);
+			if (MapMods.isInstalled()) this.await("map without locked land in " + mode, () -> this.map(-6, 0) == 0 && this.map(24, 0) != 0);
+			this.view("global_off_" + mode, 24.5, -50, 24.5, 180, 35, config -> config.overlay = config.overlayOwn = true);
+			this.view("global_on_" + mode, 24.5, -50, 24.5, 180, 35, config -> config.overlay = config.overlayOwn = config.overlayGlobal = true);
+			this.teleport(-6, 0);
+			this.pause(60);
+			int[] all = this.overlaySize();
+			this.check("everything in " + mode + " " + Arrays.toString(all), all[0] > 0 && !Arrays.equals(all, regions));
+			if (MapMods.isInstalled()) this.await("map with locked land in " + mode, () -> this.map(-6, 0) != 0 && this.map(24, 0) != 0);
+		}
+		this.rcon.run("rg flag -w world __global__ passthrough");
+		this.rcon.run("setblock 24 -51 24 air");
+		this.configure(config -> { });
+		this.recheck();
+		this.await("open land again", () -> this.rights() == Rights.ALLOWED);
+		// The game mode alone changes nothing, building is allowed here
+		this.configure(config -> config.overlay = config.overlayOwn = config.overlayGlobal = true);
+		this.pause(60);
+		int[] survival = this.overlaySize();
+		this.rcon.run("gamemode adventure Tester");
+		this.pause(60);
+		this.check("same in adventure " + Arrays.toString(survival) + " " + Arrays.toString(this.overlaySize()), survival[0] > 0 && Arrays.equals(survival, this.overlaySize()));
+		if (MapMods.isInstalled()) this.check("open land on the map in adventure", this.map(-6, 0) == 0 && this.map(24, 0) != 0);
+		this.rcon.run("gamemode survival Tester");
+		this.configure(config -> { });
+		this.pause(10);
+		this.log("GLOBAL-OK");
+	}
+
+	/** Everything on the settings screen, and both profiles. */
+	private void checkSettings() {
+		this.context.setScreen(() -> new ConfigScreen(null));
+		this.pause(5);
+		this.context.takeScreenshot("settings");
+		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -20));
+		this.pause(5);
+		this.context.takeScreenshot("settings_middle");
+		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -100));
+		this.pause(5);
+		this.context.takeScreenshot("settings_bottom");
+
+		// Both profiles, then done
+		for (String profile : new String[] {"info", "default"}) {
+			this.context.runOnClient(minecraft -> {
+				RightsHandClient.config().firstPerson.handOpacity = 55;
+				RightsHandClient.config().hands = ModConfig.Hands.BOTH;
+				RightsHandClient.config().myGroups = "vip";
+			});
+			this.context.clickScreenButton("rightshand.profile." + profile);
+			this.pause(3);
+			this.context.runOnClient(minecraft -> {
+				boolean info = profile.equals("info");
+				for (ModConfig config : new ModConfig[] {RightsHandClient.config(), ModConfig.load()}) {
+					this.check(profile, config.firstPerson.handOpacity == 50 && config.hands == ModConfig.Hands.OFF && config.myGroups.isEmpty());
+					this.check(profile + " overlay", config.shownKinds() == 0 && config.waypoints == info
+							&& config.overlayColors == (info ? ModConfig.Colors.REGIONS : ModConfig.Colors.RIGHTS));
+				}
+				this.check("still in the settings", minecraft.gui.screen() instanceof ConfigScreen);
+				minecraft.gui.screen().mouseScrolled(400, 200, 0, -20);
+			});
+			this.pause(5);
+			this.context.takeScreenshot("settings_profile_" + profile);
+		}
+		this.context.clickScreenButton("gui.done");
+		this.pause(3);
+		this.check("done closes", this.context.computeOnClient(minecraft -> minecraft.gui.screen() == null));
+		this.log("RESET-OK");
+	}
+
+	private void checkMergedSettings() {
+		this.configure(config -> { });
+		this.context.setScreen(() -> new ConfigScreen(null));
+		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -24));
+		this.pause(3);
+		this.context.takeScreenshot("settings_regions");
+		// Another section, at the same place
+		double[] place = this.context.computeOnClient(minecraft -> {
+			var button = this.find(minecraft, "rightshand.option.overlay_colors");
+			double scale = (double) minecraft.getWindow().getScreenWidth() / minecraft.getWindow().getGuiScaledWidth();
+			return new double[] {(button.getX() + button.getWidth() / 2.0) * scale, (button.getY() + button.getHeight() / 2.0) * scale};
+		});
+		this.context.getInput().setCursorPos(place[0], place[1]);
+		this.context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+		this.pause(3);
+		this.check("each region", RightsHandClient.config().overlayColors == ModConfig.Colors.REGIONS);
+		this.context.takeScreenshot("settings_regions_merged");
+	}
+
+	private void checkNames() {
+		this.context.runOnClient(minecraft -> {
+			try {
+				var find = Class.forName("xaero.hud.minimap.waypoint.WaypointColor").getMethod("fromIndex", int.class);
+				for (int color = 1; color <= RegionColor.COUNT; color++) {
+					Object waypointColor = find.invoke(null, color - 1);
+					int rgb = (int) waypointColor.getClass().getMethod("getHex").invoke(waypointColor) & 0xFFFFFF;
+					this.check(waypointColor + " is " + Integer.toHexString(rgb), rgb == RegionColor.rgb(color));
+				}
+			} catch (ReflectiveOperationException e) {
+				throw new AssertionError(e);
+			}
+		});
+		Consumer<ModConfig> names = config -> {
+			config.overlayOwn = true;
+			config.waypoints = true;
+			config.overlayRange = 64;
+		};
+		this.check("no names yet", this.shownNames().isEmpty());
+		this.view("names", 34, -50, 14, -120, 20, names);
+		this.check("names " + this.shownNames(), this.shownNames().containsAll(java.util.List.of("bobs", "city", "plot")) && !this.shownNames().contains("poly"));
+		this.view("names_colors", 34, -50, 14, -120, 20, names.andThen(config -> config.overlayColors = ModConfig.Colors.REGIONS));
+		this.mapPicture("map_world_names");
+		// Xaero's list of waypoints
+		this.context.getInput().pressKey(InputConstants.KEY_U);
+		this.pause(20);
+		String screen = this.context.computeOnClient(minecraft -> String.valueOf(minecraft.gui.screen()));
+		this.check("the list of waypoints is open, but " + screen, screen.contains("GuiWaypoints"));
+		this.context.takeScreenshot("waypoint_list");
+		this.context.setScreen(() -> null);
+		this.pause(5);
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+		this.pause(5);
+		this.check("no names without regions", this.shownNames().isEmpty());
+		this.view("names", 34, -50, 14, -120, 20, names);
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+		this.pause(5);
+		this.check("only other names " + this.shownNames(), this.shownNames().contains("city") && !this.shownNames().contains("plot"));
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+		this.context.getInput().pressKey(InputConstants.KEY_H);
+		this.pause(5);
+		this.check("no names without overlay", this.shownNames().isEmpty());
+		this.log("NAMES-OK");
+	}
+
+	private java.util.List<String> shownNames() {
+		return this.context.computeOnClient(minecraft -> MapMods.shownNames());
+	}
+
+	private int shownRegions() {
+		return this.context.computeOnClient(minecraft -> dev.rightshand.render.RegionShapes.size());
 	}
 
 	private int[] overlaySize() {
@@ -697,6 +1423,14 @@ public final class ServerTest implements FabricClientGameTest {
 			ModConfig config = RightsHandClient.config();
 			config.firstPerson = new ModConfig.View();
 			config.thirdPerson = new ModConfig.View();
+			config.firstPerson.itemOpacity = 0;
+			config.thirdPerson.itemOpacity = 0;
+			config.showNotice = false;
+			config.showNames = true;
+			config.minutesUntilRecheck = 10;
+			config.denyMessageSeconds = 30;
+			config.secondsBetweenCommands = 2;
+			config.blocksBetweenChecks = 4;
 			config.detection = RegionTracker.Mode.COMBINED;
 			config.fadeMillis = 0;
 			config.hands = ModConfig.Hands.MAIN;
@@ -704,10 +1438,26 @@ public final class ServerTest implements FabricClientGameTest {
 			config.overlay = false;
 			config.overlayColor = 0xFF0000;
 			config.overlayTint = 25;
+			config.overlayLine = 100;
+			config.ownTint = 25;
+			config.ownLine = 100;
+			config.maps = true;
+			config.mapTint = 35;
+			config.mapLine = 100;
+			config.serverMode = ServerList.Mode.ALL;
+			config.servers = "";
 			config.overlayRange = 48;
 			config.overlayOwn = false;
 			config.ownColor = 0x30E050;
-			config.overlayInAdventure = true;
+			config.overlayGlobal = false;
+			config.overlayColors = ModConfig.Colors.RIGHTS;
+			config.overlayGrid = 0;
+			config.ownGrid = 0;
+			config.overlayRegions = true;
+			config.regionsTint = 25;
+			config.regionsLine = 100;
+			config.regionsGrid = 0;
+			config.waypoints = false;
 			change.accept(config);
 			RightsHandClient.settingsChanged();
 		});

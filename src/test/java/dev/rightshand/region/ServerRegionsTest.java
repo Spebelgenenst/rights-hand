@@ -2,6 +2,7 @@ package dev.rightshand.region;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +26,11 @@ class ServerRegionsTest {
 			+ "0100000001000000000000003c000000000000000900000046000000090000000300000000000000000000000900000000000000000000"
 			+ "0009");
 
+	private static final byte[] NAMED_UPDATE = HexFormat.of().parseHex("01010000000005fffffffa000000e0000000010004676f6e6500000003000a5f5f676c6f62616c5f5f0200000000000000000000090000"
+			+ "000000046369747900000000000100060000000000000000fffffff6ffffffc0ffffffec0000001e0000013f000000280004706c6f7401"
+			+ "000000050002000000090000000001000463697479000000000000003c0000000000000009000000460000000900000003000000000000"
+			+ "000000000009000000000000000000000009");
+
 	private final ServerRegions regions = new ServerRegions();
 
 	private Rights at(int x, int y, int z) {
@@ -33,9 +39,9 @@ class ServerRegionsTest {
 
 	@Test
 	void readsWhatThePluginWrites() throws IOException {
-		assertTrue(this.regions.accept(START, ID));
+		assertTrue(this.regions.accept(START, false, ID, 0));
 		assertFalse(this.regions.covers(5, -6));
-		assertFalse(this.regions.accept(UPDATE, ID));
+		assertFalse(this.regions.accept(UPDATE, false, ID, 0));
 		assertTrue(this.regions.covers(5 + 224, -6 - 224));
 		assertFalse(this.regions.covers(5 + 225, -6));
 
@@ -57,35 +63,70 @@ class ServerRegionsTest {
 	}
 
 	@Test
+	void readsNames() throws IOException {
+		this.regions.accept(START, true, ID, 0);
+		this.regions.accept(NAMED_UPDATE, true, ID, 0);
+		assertEquals(Set.of("__global__", "city", "plot"), Set.copyOf(this.regions.map().regions().stream().map(Region::id).toList()));
+		assertEquals(List.of("city"), this.regions.map().region("plot").parents());
+		assertEquals(Rights.ALLOWED, this.at(2, 65, 2));
+		assertEquals("plot", this.regions.map().name(2, 65, 2));
+		assertEquals("city", this.regions.map().name(20, 65, 0));
+		assertNull(this.regions.map().name(100, 65, 0));
+		for (int length = 0; length < NAMED_UPDATE.length; length++) {
+			byte[] cut = Arrays.copyOf(NAMED_UPDATE, length);
+			assertThrows(IOException.class, () -> this.regions.accept(cut, true, ID, 0));
+		}
+
+		// Numbers are no names
+		this.regions.accept(START, false, ID, 0);
+		this.regions.accept(UPDATE, false, ID, 0);
+		assertNull(this.regions.map().name(2, 65, 2));
+	}
+
+	@Test
+	void switchedOffByTheServer() throws IOException {
+		this.regions.accept(START, true, ID, 0);
+		this.regions.accept(NAMED_UPDATE, true, ID, 0);
+		this.regions.accept(new byte[] {5}, true, ID, 0);
+		assertTrue(this.regions.isOff() && !this.regions.isActive() && this.regions.map().regions().isEmpty());
+		this.regions.accept(START, true, ID, 0);
+		assertFalse(this.regions.isOff());
+		this.regions.accept(new byte[] {5}, true, ID, 0);
+		// Another server
+		this.regions.reset();
+		assertFalse(this.regions.isOff());
+	}
+
+	@Test
 	void anotherWorldOrNoPluginForgetsEverything() throws IOException {
-		this.regions.accept(UPDATE, ID);
+		this.regions.accept(UPDATE, false, ID, 0);
 		assertFalse(this.regions.isActive());
-		this.regions.accept(START, ID);
-		this.regions.accept(UPDATE, ID);
-		this.regions.accept(START, ID);
+		this.regions.accept(START, false, ID, 0);
+		this.regions.accept(UPDATE, false, ID, 0);
+		this.regions.accept(START, false, ID, 0);
 		assertTrue(this.regions.isActive() && this.regions.map().regions().isEmpty());
-		this.regions.accept(END, ID);
+		this.regions.accept(END, false, ID, 0);
 		assertFalse(this.regions.isActive());
 	}
 
 	@Test
 	void unfinishedUpdatesDoNotCount() throws IOException {
-		this.regions.accept(START, ID);
+		this.regions.accept(START, false, ID, 0);
 		byte[] first = UPDATE.clone();
 		first[1] = 0;
-		this.regions.accept(first, ID);
+		this.regions.accept(first, false, ID, 0);
 		assertFalse(this.regions.covers(5, -6));
-		this.regions.accept(UPDATE, ID);
+		this.regions.accept(UPDATE, false, ID, 0);
 		assertTrue(this.regions.covers(5, -6));
 	}
 
 	@Test
 	void brokenMessagesAreRefused() throws IOException {
-		this.regions.accept(START, ID);
-		assertThrows(IOException.class, () -> this.regions.accept(new byte[] {9}, ID));
+		this.regions.accept(START, false, ID, 0);
+		assertThrows(IOException.class, () -> this.regions.accept(new byte[] {9}, false, ID, 0));
 		for (int length = 0; length < UPDATE.length; length++) {
 			byte[] cut = Arrays.copyOf(UPDATE, length);
-			assertThrows(IOException.class, () -> this.regions.accept(cut, ID));
+			assertThrows(IOException.class, () -> this.regions.accept(cut, false, ID, 0));
 		}
 	}
 }

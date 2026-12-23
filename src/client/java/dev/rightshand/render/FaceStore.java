@@ -36,6 +36,8 @@ public final class FaceStore {
 	/** The corners of more faces cannot be counted with two bytes. */
 	private static final int MAX_FACES_PER_DRAW = 1 << 14;
 	private static final int MAX_DRAWS = 512;
+	/** Shader packs replace the shaders of the game and know nothing about ours. */
+	static final boolean OWN_SHADERS = !FabricLoader.getInstance().isModLoaded("iris") && !Boolean.getBoolean("rightshand.simpleOverlay");
 
 	/** Null until it is needed the first time. */
 	private static RenderType type;
@@ -63,8 +65,7 @@ public final class FaceStore {
 	static boolean isAvailable() {
 		if (tried) return type != null && !failed;
 		tried = true;
-		// Shader packs replace the shaders of the game and know nothing about ours
-		if (FabricLoader.getInstance().isModLoaded("iris") || Boolean.getBoolean("rightshand.simpleOverlay")) return false;
+		if (!OWN_SHADERS) return false;
 		try {
 			emptyFormat = com.mojang.blaze3d.vertex.DefaultVertexFormat.class.getField("POSITION_COLOR").get(null);
 			type = TintPipeline.create(() -> new Matrix4f(settings));
@@ -81,6 +82,18 @@ public final class FaceStore {
 		RightsHandClient.LOGGER.warn("Cannot keep the overlay on the graphics card, it is slower without", reason);
 		rangeCount = 0;
 		AreaOverlay.rebuildEverything();
+	}
+
+	/** Called when drawing went wrong. @return false if this is not about the overlay */
+	public static boolean fail(String typeName, RuntimeException reason) {
+		if (TintPipeline.isGrid(typeName)) {
+			GridOverlay.fail(reason);
+		} else if (isOwn(typeName)) {
+			fail(reason);
+		} else {
+			return false;
+		}
+		return true;
 	}
 
 	public static boolean isOwn(Object renderType) {
@@ -181,11 +194,11 @@ public final class FaceStore {
 	 * Draws everything that was shown since {@link #beginFrame}.
 	 *
 	 * @param range     where the overlay ends, or 0
-	 * @param alpha     from 0 to 1
+	 * @param deniedTint opacity in percent, the same for ownTint
 	 * @param kinds     the kinds of areas to draw
 	 */
 	static void submit(PoseStack poseStack, SubmitNodeCollector collector, Vec3 eye, AreaMesh.Layer layer, FogData fog, int range,
-			int deniedColor, int ownColor, float alpha, int kinds) {
+			int deniedColor, int ownColor, int deniedTint, int ownTint, int kinds) {
 		if (rangeCount == 0) return;
 		joinRanges();
 		if (indices == null) indices = createIndices();
@@ -195,7 +208,7 @@ public final class FaceStore {
 		settings = new Matrix4f(
 				sectionX & 255, sectionY & 255, sectionZ & 255, layer.ordinal(),
 				(float) (eye.x - sectionX * 16.0), (float) (eye.y - sectionY * 16.0), (float) (eye.z - sectionZ * 16.0), kinds,
-				deniedColor & 0xFFFFFF, ownColor & 0xFFFFFF, alpha, range,
+				deniedColor & 0xFFFFFF, ownColor & 0xFFFFFF, deniedTint << 8 | ownTint, range,
 				fog.environmentalStart, fog.environmentalEnd, fog.renderDistanceStart, fog.renderDistanceEnd);
 		collector.submitCustomGeometry(poseStack, type, (pose, buffer) -> {
 			for (int i = 0; i < 4; i++) buffer.addVertex(0, 0, 0).setColor(0);

@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * Finds regions by place without looking at every one of them. The world is split into squares that know the regions
@@ -63,7 +64,16 @@ final class RegionIndex {
 
 	/** Adds every region that touches the cube, each of them once. */
 	void touching(int x, int y, int z, int size, Collection<Region> target) {
-		for (Region region : this.large) if (touches(region, x, y, z, size)) target.add(region);
+		this.touching(x, z, size, target, region -> touches(region, x, z, size) && region.maxY() >= y && region.minY() < y + size);
+	}
+
+	/** Adds every region that touches the square at any height, each of them once. */
+	void touching(int x, int z, int size, Collection<Region> target) {
+		this.touching(x, z, size, target, region -> touches(region, x, z, size));
+	}
+
+	private void touching(int x, int z, int size, Collection<Region> target, Predicate<Region> touches) {
+		for (Region region : this.large) if (touches.test(region)) target.add(region);
 		int firstX = x >> SHIFT;
 		int firstZ = z >> SHIFT;
 		for (int squareX = firstX; squareX <= x + size - 1 >> SHIFT; squareX++) {
@@ -72,14 +82,14 @@ final class RegionIndex {
 				if (square == null) continue;
 				for (Region region : square) {
 					boolean first = squareX == Math.max(firstX, region.minX() >> SHIFT) && squareZ == Math.max(firstZ, region.minZ() >> SHIFT);
-					if (first && touches(region, x, y, z, size)) target.add(region);
+					if (first && touches.test(region)) target.add(region);
 				}
 			}
 		}
 	}
 
-	private static boolean touches(Region region, int x, int y, int z, int size) {
-		return region.maxX() >= x && region.minX() < x + size && region.maxY() >= y && region.minY() < y + size && region.maxZ() >= z && region.minZ() < z + size;
+	private static boolean touches(Region region, int x, int z, int size) {
+		return region.maxX() >= x && region.minX() < x + size && region.maxZ() >= z && region.minZ() < z + size;
 	}
 
 	private static boolean isLarge(Region region) {

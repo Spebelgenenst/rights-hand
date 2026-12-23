@@ -2,6 +2,7 @@ package dev.rightshand.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.rightshand.region.RegionColor;
 import java.util.List;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.fog.FogData;
@@ -20,15 +21,18 @@ import net.minecraft.world.phys.Vec3;
 record OverlayView(Vec3 eye, int range, FogData fog, AreaMesh.Layer layer) {
 	/** "Improved Transparency" breaks what lies behind anything fainter than one percent, for example water. */
 	static final int MIN_ALPHA = 3;
-	private static final float LINE_WIDTH = 3;
-	/** With a limited distance the outer part of the overlay fades out. Also in {@code tint.vsh}. */
+	static final float LINE_WIDTH = 3;
+	/** With a limited distance the outer part of the overlay fades out. Also in {@code tint.vsh} and {@code grid.fsh}. */
 	private static final float FADE_START = 0.7F;
 	/** Half of the diagonal of a section. */
 	private static final float SECTION_RADIUS = 14;
 	/** Haze that spreads over at least this many blocks looks the same with one strength per section. */
 	private static final float THIN_FOG = 512;
 
-	/** @param kinds which kinds of areas to draw, see {@link AreaMesh} */
+	/**
+	 * @param color opacity and color, regions with an own color only take the opacity
+	 * @param kinds which kinds of areas to draw, see {@link AreaMesh}
+	 */
 	void submitFaces(PoseStack poseStack, SubmitNodeCollector collector, RenderType type, List<AreaMesh> meshes, int color, int kinds, int except) {
 		collector.submitCustomGeometry(poseStack, type, (pose, buffer) -> {
 			for (AreaMesh mesh : meshes) this.drawFaces(mesh, pose, buffer, color, kinds, except);
@@ -78,7 +82,7 @@ record OverlayView(Vec3 eye, int range, FogData fog, AreaMesh.Layer layer) {
 		float y = this.centerY(mesh);
 		float z = this.centerZ(mesh);
 		boolean fades = this.fades(x, y, z);
-		int sameColor = fades ? 0 : this.faded(color, x, y, z);
+		float same = fades ? 0 : this.visible(x, y, z);
 		long[] corners = mesh.faces();
 		for (int i = 0; i < corners.length; i += 4) {
 			long corner = corners[i];
@@ -95,11 +99,12 @@ record OverlayView(Vec3 eye, int range, FogData fog, AreaMesh.Layer layer) {
 			float by = Corner.y(corners[i + 3]) - Corner.y(corner);
 			float bz = Corner.z(corners[i + 3]) - Corner.z(corner);
 			if (x0 * (ay * bz - az * by) + y0 * (az * bx - ax * bz) + z0 * (ax * by - ay * bx) > 0) continue;
+			int tone = tone(corner, color);
 			for (int j = i; j < i + 4; j++) {
 				float cornerX = Corner.x(corners[j]) + x - 8;
 				float cornerY = Corner.y(corners[j]) + y - 8;
 				float cornerZ = Corner.z(corners[j]) + z - 8;
-				buffer.addVertex(pose, cornerX, cornerY, cornerZ).setColor(fades ? this.faded(color, cornerX, cornerY, cornerZ) : sameColor);
+				buffer.addVertex(pose, cornerX, cornerY, cornerZ).setColor(faded(tone, fades ? this.visible(cornerX, cornerY, cornerZ) : same));
 			}
 		}
 	}
@@ -109,7 +114,7 @@ record OverlayView(Vec3 eye, int range, FogData fog, AreaMesh.Layer layer) {
 		float y = this.centerY(mesh);
 		float z = this.centerZ(mesh);
 		boolean fades = this.fades(x, y, z);
-		int sameColor = fades ? 0 : this.faded(color, x, y, z);
+		float same = fades ? 0 : this.visible(x, y, z);
 		long[] corners = mesh.lines();
 		for (int i = 0; i < corners.length; i += 2) {
 			long start = corners[i];
@@ -119,11 +124,12 @@ record OverlayView(Vec3 eye, int range, FogData fog, AreaMesh.Layer layer) {
 			float normalX = Corner.x(start) == Corner.x(end) ? 0 : 1;
 			float normalY = Corner.y(start) == Corner.y(end) ? 0 : 1;
 			float normalZ = normalX + normalY == 0 ? 1 : 0;
+			int tone = tone(start, color);
 			for (int j = i; j < i + 2; j++) {
 				float endX = Corner.x(corners[j]) + x - 8;
 				float endY = Corner.y(corners[j]) + y - 8;
 				float endZ = Corner.z(corners[j]) + z - 8;
-				buffer.addVertex(pose, endX, endY, endZ).setColor(fades ? this.faded(color, endX, endY, endZ) : sameColor)
+				buffer.addVertex(pose, endX, endY, endZ).setColor(faded(tone, fades ? this.visible(endX, endY, endZ) : same))
 						.setNormal(pose, normalX, normalY, normalZ).setLineWidth(LINE_WIDTH);
 			}
 		}
@@ -134,12 +140,21 @@ record OverlayView(Vec3 eye, int range, FogData fog, AreaMesh.Layer layer) {
 		return layer != AreaMesh.Layer.DRY.ordinal() && layer != this.layer.ordinal();
 	}
 
-	private int faded(int color, float x, float y, float z) {
+	private static int tone(long corner, int color) {
+		int own = Corner.color(corner);
+		return own == 0 ? color : ARGB.color(ARGB.alpha(color), RegionColor.rgb(own));
+	}
+
+	/** How much fog and distance leave of a place, given relative to the eye. */
+	float visible(float x, float y, float z) {
 		float distance = length(x, y, z);
 		// The same as in the fog shader of the game
 		float visible = Math.min(1 - share(distance, this.fog.environmentalStart, this.fog.environmentalEnd),
 				1 - share(Math.max(length(x, 0, z), Math.abs(y)), this.fog.renderDistanceStart, this.fog.renderDistanceEnd));
-		if (this.range > 0) visible = Math.min(visible, 1 - share(distance, this.range * FADE_START, this.range));
+		return this.range > 0 ? Math.min(visible, 1 - share(distance, this.range * FADE_START, this.range)) : visible;
+	}
+
+	private static int faded(int color, float visible) {
 		return ARGB.color(Math.max((int) (ARGB.alpha(color) * visible), MIN_ALPHA), color);
 	}
 

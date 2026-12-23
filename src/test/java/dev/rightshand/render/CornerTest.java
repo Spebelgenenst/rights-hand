@@ -2,6 +2,7 @@ package dev.rightshand.render;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import dev.rightshand.region.RegionColor;
 import org.junit.jupiter.api.Test;
 
 class CornerTest {
@@ -10,15 +11,17 @@ class CornerTest {
 		for (float x : new float[] {-1, -0.05F, 0, 1 / 16F, 8 / 9F - 0.3F, 7.5F, 15.9375F, 16, 16.05F, 17}) {
 			for (AreaMesh.Layer layer : AreaMesh.Layer.values()) {
 				for (int kind = 1; kind <= 3; kind++) {
-					long corner = Corner.position(x, 16 - x, x / 2) | Corner.kind(kind, layer) | Corner.section(-1, -4, 300);
-					assertEquals(x, Corner.x(corner), 1 / 256F);
-					assertEquals(16 - x, Corner.y(corner), 1 / 256F);
-					assertEquals(x / 2, Corner.z(corner), 1 / 256F);
+					int color = kind == 3 ? 0 : RegionColor.COUNT + 1 - kind;
+					long corner = Corner.position(x, 16 - x, x / 2) | Corner.code(Corner.code(kind, layer, color)) | Corner.section(-1, -4, 300);
+					assertEquals(x, Corner.x(corner), 1 / 128F);
+					assertEquals(16 - x, Corner.y(corner), 1 / 128F);
+					assertEquals(x / 2, Corner.z(corner), 1 / 128F);
 					assertEquals(kind, Corner.kind(corner));
 					assertEquals(layer.ordinal(), Corner.layer(corner));
-					assertEquals(0xFF, corner >>> 24 & 255);
-					assertEquals(0xFC, corner >>> 48 & 255);
-					assertEquals(300 & 255, corner >>> 56);
+					assertEquals(color, Corner.color(corner));
+					assertEquals(0x7F, (corner >>> 43 & 63) << 1 | corner >>> 31 & 1);
+					assertEquals(0xFC, corner >>> 49 & 255);
+					assertEquals(300 & 127, corner >>> 57);
 				}
 			}
 		}

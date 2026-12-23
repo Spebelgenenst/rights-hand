@@ -38,8 +38,7 @@ public abstract class PreparedRenderTypeMixin {
 		try {
 			original.call(info);
 		} catch (RuntimeException e) {
-			if (!this.rightshand$isOwn()) throw e;
-			FaceStore.fail(e);
+			if (!FaceStore.fail(this.pipeline.getLocation().toString(), e)) throw e;
 		}
 	}
 

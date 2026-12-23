@@ -2,14 +2,18 @@ package dev.rightshand.region;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * The locally stored regions of one world.
@@ -25,9 +29,39 @@ public final class RegionMap {
 	private static final int POLYGON_STEP = 2;
 	private static final long LONG_AGO = Long.MIN_VALUE / 2;
 	private static final int MAX_CHANGES = 256;
+	/** As the maximum age: only what the player wants to have checked again is outdated. */
+	static final long ONLY_REQUESTED = Long.MAX_VALUE;
+	/** Older answers are not worth keeping on disk. */
+	private static final long KEEP = 24 * 60 * 60_000L;
+
+	/**
+	 * When the server last told something.
+	 *
+	 * @param same how often in a row it told the same again. The more often, the later it is asked the next time
+	 */
+	public record Checked(long time, int same) {
+		private static final Checked OUTDATED = new Checked(LONG_AGO, 0);
+		private static final int MAX_SAME = 3;
+		/** Answers right after each other prove nothing. */
+		private static final long GAP = 60_000;
+
+		private boolean isStale(long now, long maxAge) {
+			if (maxAge == ONLY_REQUESTED) return this.time == LONG_AGO;
+			return now - this.time > maxAge << this.same;
+		}
+
+		private static Checked again(Checked before, long now) {
+			if (before == null || before.time == LONG_AGO) return new Checked(now, 0);
+			return new Checked(now, now - before.time > GAP ? Math.min(before.same + 1, MAX_SAME) : before.same);
+		}
+
+		private Checked moved(long time) {
+			return this.time == LONG_AGO ? this : new Checked(this.time + time, this.same);
+		}
+	}
 
 	/** What the server said about one spot. */
-	private record Sample(int x, int y, int z, Set<String> ids, int hidden, boolean refused, long time) {
+	private record Sample(int x, int y, int z, Set<String> ids, int hidden, boolean refused, Checked checked) {
 		/** Whether the server does not tell what is there. */
 		private boolean secret() {
 			return this.refused || this.ids.isEmpty() && this.hidden > 0;
@@ -38,7 +72,7 @@ public final class RegionMap {
 		}
 
 		private Sample outdated() {
-			return new Sample(this.x, this.y, this.z, this.ids, this.hidden, this.refused, LONG_AGO);
+			return new Sample(this.x, this.y, this.z, this.ids, this.hidden, this.refused, Checked.OUTDATED);
 		}
 	}
 
@@ -62,13 +96,20 @@ public final class RegionMap {
 
 	private final Map<String, Region> regions = new HashMap<>();
 	private final RegionIndex index = new RegionIndex();
-	private final Map<String, Long> updated = new HashMap<>();
+	private final Map<String, Checked> updated = new HashMap<>();
 	private final Map<Cell, List<Sample>> cells = new HashMap<>();
 	private final Set<String> unavailable = new HashSet<>();
 	/** Regions to look up by name: named by the server where several overlap, or changed since we stored them. */
 	private final Set<String> named = new LinkedHashSet<>();
+	/**
+	 * Regions that an answer did not name although their borders say so, and how often in a row. One such answer proves nothing:
+	 * it can be about where the player was a moment before. So they are looked up by name, and stay until that tells more.
+	 */
+	private final Map<String, Integer> doubts = new HashMap<>();
 	/** The outlines of the polygons, as far as they are known. */
 	private final Map<String, PolygonShape> shapes = new HashMap<>();
+	/** When every region of the world was fetched, or null. Then nobody has to ask whether there is one more somewhere. */
+	private Checked complete;
 	/** Whether the player may build everywhere, only the server plugin tells this. */
 	private boolean bypass;
 	private int version;
@@ -88,10 +129,14 @@ public final class RegionMap {
 		for (Region region : close) {
 			if (region.type() == Region.Type.POLYGON && this.shape(region.id()).contains(x, z)) here.add(region.id());
 		}
-		if (sample == null) return new Spot(here, false, false, false, false);
+		if (sample == null) {
+			// The outline of a polygon still has to be found out
+			boolean known = !nearPolygon && this.complete != null && !this.complete.isStale(now, maxAge);
+			return new Spot(here, known, false, false, false);
+		}
 		// Regions that are only known by name
 		for (String id : sample.ids) if (!this.regions.containsKey(id)) here.add(id);
-		return new Spot(here, true, now - sample.time > maxAge, sample.secret(), sample.hidden > 0);
+		return new Spot(here, true, sample.checked.isStale(now, maxAge), sample.secret(), sample.hidden > 0);
 	}
 
 	PolygonShape shape(String id) {
@@ -119,7 +164,7 @@ public final class RegionMap {
 		return true;
 	}
 
-	/** Stores the server's answer for a spot and drops cached regions that contradict it. */
+	/** Stores the server's answer for a spot. Known regions that contradict it have to be looked up again. */
 	public void confirm(int x, int y, int z, int step, Collection<String> ids, int hidden, boolean refused, long now) {
 		Set<String> cuboids = new LinkedHashSet<>();
 		boolean nearPolygon = this.collect(x, y, z, cuboids);
@@ -129,15 +174,21 @@ public final class RegionMap {
 			// Not the full truth, so keep what we know
 			here.addAll(cuboids);
 		} else {
-			// Deleted or resized since we stored it
 			for (String id : List.copyOf(cuboids)) {
-				if (here.contains(id)) continue;
-				this.remove(id);
-				cuboids.remove(id);
-				this.named.add(id);
+				if (here.contains(id)) {
+					this.doubts.remove(id);
+				} else if (this.doubts.merge(id, 1, Integer::sum) > 1 && this.unavailable.contains(id)) {
+					// Deleted or resized, and there is no other way to find out
+					this.remove(id);
+					cuboids.remove(id);
+				}
 			}
 		}
-		nearPolygon = this.learnShapes(x, y, z, here, !refused && hidden == 0) || nearPolygon;
+		if (!this.learnShapes(x, y, z, here, !refused && hidden == 0)) {
+			// Not certain enough to keep it, so this spot is asked again
+			this.version++;
+			return;
+		}
 
 		for (String id : ids) {
 			Region region = this.regions.get(id);
@@ -150,33 +201,62 @@ public final class RegionMap {
 		}
 		List<Sample> samples = this.cells.computeIfAbsent(cell(x, y, z, step, nearPolygon), key -> new ArrayList<>(1));
 		boolean wasSecret = samples.stream().anyMatch(Sample::secret);
-		samples.removeIf(sample -> this.fits(sample, cuboids) || !this.regions.keySet().containsAll(sample.ids));
-		Sample sample = new Sample(x, y, z, here, hidden, refused, now);
+		Checked before = samples.stream().filter(sample -> sample.ids.equals(here) && sample.hidden == hidden && sample.refused == refused)
+				.map(Sample::checked).findFirst().orElse(null);
+		samples.removeIf(sample -> this.fits(sample, cuboids) || sample.ids.equals(here) || !this.regions.keySet().containsAll(sample.ids));
+		Sample sample = new Sample(x, y, z, here, hidden, refused, Checked.again(before, now));
 		samples.add(sample);
 		if (wasSecret || sample.secret()) this.changedCell(x, y, z, step);
 		this.version++;
 	}
 
-	/** @return whether there are polygons at all */
+	/** @return false if the answer does not fit to what is known about a polygon, and is the first one like that */
 	private boolean learnShapes(int x, int y, int z, Set<String> here, boolean complete) {
-		boolean near = false;
-		for (Region region : this.index.at(x, y, z)) {
-			if (region.type() != Region.Type.POLYGON) continue;
-			boolean inside = here.contains(region.id());
-			near = true;
-			if (!inside && !complete) continue;
-			if (this.shape(region.id()).contradicts(x, z, inside)) {
+		List<Region> polygons = this.index.at(x, y, z).stream()
+				.filter(region -> region.type() == Region.Type.POLYGON && (complete || here.contains(region.id()))).toList();
+		boolean certain = true;
+		for (Region region : polygons) {
+			if (!this.shape(region.id()).contradicts(x, z, here.contains(region.id()))) {
+				this.doubts.remove(region.id());
+			} else if (this.doubts.merge(region.id(), 1, Integer::sum) < 2) {
+				certain = false;
+			} else {
 				// Changed or deleted, so none of the old answers can be trusted
+				this.doubts.remove(region.id());
 				this.shapes.put(region.id(), new PolygonShape());
 				this.named.add(region.id());
 			}
-			if (this.shape(region.id()).learn(x, z, inside)) this.changedInside(region);
 		}
-		return near;
+		if (!certain) return false;
+		for (Region region : polygons) {
+			if (this.shape(region.id()).learn(x, z, here.contains(region.id()))) this.changedInside(region);
+		}
+		return true;
+	}
+
+	/** Whether an answer of the server is what the known borders say. Nothing is learned from it. */
+	boolean agrees(int x, int y, int z, Collection<String> ids) {
+		Set<String> cuboids = new HashSet<>();
+		this.collect(x, y, z, cuboids);
+		if (!ids.containsAll(cuboids)) return false;
+		for (String id : ids) {
+			Region region = this.regions.get(id);
+			if (region == null || !region.isGlobal() && !region.boundsContain(x, y, z)) return false;
+		}
+		return true;
+	}
+
+	/** Every region of the world was looked up. @param names all there are */
+	void complete(Set<String> names, long now) {
+		for (String id : List.copyOf(this.regions.keySet())) if (!names.contains(id)) this.removeEverywhere(id);
+		// New regions are rare
+		this.complete = new Checked(now, Checked.MAX_SAME);
+		this.version++;
 	}
 
 	/** Asks the server again about this spot and its regions, but keeps the old answers until then. */
 	public void expire(int x, int y, int z, int step) {
+		this.complete = null;
 		Set<String> ids = new HashSet<>();
 		this.collect(x, y, z, ids);
 		for (boolean polygon : new boolean[] {false, true}) {
@@ -190,14 +270,15 @@ public final class RegionMap {
 			Region region = this.regions.get(id);
 			if (region != null) ids.addAll(region.parents());
 		}
-		ids.forEach(id -> this.updated.replace(id, LONG_AGO));
+		ids.forEach(id -> this.updated.replace(id, Checked.OUTDATED));
 		this.unavailable.removeAll(ids);
 		this.version++;
 	}
 
 	/** Checks every region and every place again when the player gets there, but keeps the old answers until then. */
 	public void expireAll() {
-		this.updated.replaceAll((id, time) -> LONG_AGO);
+		this.complete = null;
+		this.updated.replaceAll((id, checked) -> Checked.OUTDATED);
 		for (List<Sample> samples : this.cells.values()) {
 			samples.replaceAll(Sample::outdated);
 		}
@@ -207,6 +288,7 @@ public final class RegionMap {
 
 	/** Drops the answer for this spot, so only the known borders count until the server is asked again. */
 	public void forget(int x, int y, int z, int step) {
+		this.complete = null;
 		for (boolean polygon : new boolean[] {false, true}) {
 			List<Sample> samples = this.cells.remove(cell(x, y, z, step, polygon));
 			if (samples != null && samples.stream().anyMatch(Sample::secret)) this.changedCell(x, y, z, step);
@@ -216,9 +298,10 @@ public final class RegionMap {
 
 	public void put(Region region, long now) {
 		Region old = this.store(region);
-		this.updated.put(region.id(), now);
+		this.updated.put(region.id(), Checked.again(region.equals(old) ? this.updated.get(region.id()) : null, now));
 		this.unavailable.remove(region.id());
 		this.named.remove(region.id());
+		if (region.type() != Region.Type.POLYGON) this.doubts.remove(region.id());
 		if (region.equals(old)) return;
 		if (region.type() == Region.Type.POLYGON && (old == null || !sameBounds(region, old))) this.startShape(region);
 		if (old != null) this.changed(old);
@@ -249,6 +332,45 @@ public final class RegionMap {
 			if (old != null) this.changed(old);
 			this.changed(region);
 		}
+	}
+
+	/**
+	 * A region that is marked for the player.
+	 *
+	 * @param kind {@link RightsGrid#OTHER} or {@link RightsGrid#OWN}
+	 */
+	public record Marked(Region region, int kind) { }
+
+	/**
+	 * The regions that touch a square, except for the global one.
+	 *
+	 * @param kinds   the kinds to look for
+	 * @param colored whether each region has its own color. Otherwise only those count where rights are missing or that belong to the player
+	 */
+	public List<Marked> marked(int x, int z, int size, PlayerIdentity player, Right right, int kinds, boolean colored) {
+		List<Region> regions = new ArrayList<>();
+		this.regionsInColumns(x, z, size, regions);
+		// The order must not change by itself, it decides what is drawn on top
+		regions.sort(Comparator.comparing(Region::id));
+		List<Marked> marked = new ArrayList<>();
+		for (Region region : regions) {
+			boolean own = this.belongsTo(region, player);
+			boolean other = colored ? !own : (kinds & RightsGrid.OTHER) != 0 && this.rights(List.of(region.id()), player, right) == Rights.DENIED;
+			int kind = other ? RightsGrid.OTHER : own ? RightsGrid.OWN : 0;
+			if ((kind & kinds) != 0) marked.add(new Marked(region, kind));
+		}
+		return marked;
+	}
+
+	/** Changes when a region gets another outline. */
+	public int outlineVersion(Region region) {
+		return region.hashCode() * 31 + (region.type() == Region.Type.POLYGON ? Arrays.hashCode(this.shape(region.id()).numbers()) : 0);
+	}
+
+	/** Notes what is known right now. For polygons the rest takes longer, and can happen in another thread. */
+	public Supplier<Outline> outline(Region region) {
+		PolygonShape shape = region.type() == Region.Type.POLYGON ? this.shape(region.id()).copy() : null;
+		return () -> Outline.of(region, shape);
 	}
 
 	/** The regions at a spot, only by the known borders. */
@@ -286,9 +408,15 @@ public final class RegionMap {
 		this.shapes.put(region.id(), shape);
 	}
 
+	/** The name of the most important region at a place, or null. */
+	public String name(int x, int y, int z) {
+		return this.known(x, y, z).stream().map(this.regions::get).filter(Objects::nonNull).filter(Region::hasName).min(Region.IMPORTANT_FIRST).map(Region::id).orElse(null);
+	}
+
 	public void remove(String id) {
 		this.shapes.remove(id);
 		this.updated.remove(id);
+		this.doubts.remove(id);
 		Region old = this.regions.remove(id);
 		if (old == null) return;
 		this.index.remove(old);
@@ -305,6 +433,10 @@ public final class RegionMap {
 
 	/** A region that is only known by name so far, or null. The player may have left it already. */
 	public String nextNamed() {
+		for (String id : this.doubts.keySet()) {
+			Region region = this.regions.get(id);
+			if (region != null && region.type() != Region.Type.POLYGON && !this.unavailable.contains(id)) return id;
+		}
 		return this.named.isEmpty() ? null : this.named.iterator().next();
 	}
 
@@ -329,13 +461,14 @@ public final class RegionMap {
 				if (this.needsLookup(parent, now, maxAge)) return parent;
 			}
 		}
-		return this.needsLookup(Region.GLOBAL_ID, now, maxAge) ? Region.GLOBAL_ID : null;
+		// Hardly matters inside of regions, and outside the server tells about it anyway
+		return this.needsLookup(Region.GLOBAL_ID, now, ids.isEmpty() ? maxAge : ONLY_REQUESTED) ? Region.GLOBAL_ID : null;
 	}
 
-	private boolean needsLookup(String id, long now, long maxAge) {
+	boolean needsLookup(String id, long now, long maxAge) {
 		if (this.unavailable.contains(id)) return false;
-		Long time = this.updated.get(id);
-		return time == null || now - time > maxAge;
+		Checked checked = this.updated.get(id);
+		return checked == null || checked.isStale(now, maxAge);
 	}
 
 	/** Whether every one of these regions was looked up, or cannot be. */
@@ -390,13 +523,87 @@ public final class RegionMap {
 			Region region = entry.region();
 			if (entry.shape() != null) this.shapes.put(region.id(), new PolygonShape(entry.shape()));
 			this.store(region);
-			this.updated.put(region.id(), LONG_AGO);
+			this.updated.put(region.id(), Checked.OUTDATED);
 		}
+		this.changedEverywhere();
+	}
+
+	/** One answer of the server, for the disk. @param size of the cell it stands for */
+	public record Answer(int size, int x, int y, int z, Set<String> ids, int hidden, boolean refused, Checked checked) { }
+
+	/**
+	 * What does not have to be asked again after joining the next time.
+	 *
+	 * @param complete see the field of the map
+	 */
+	public record Answers(List<Answer> places, Map<String, Checked> regions, Set<String> unavailable, Checked complete) {
+		public boolean isEmpty() {
+			return this.places.isEmpty() && this.regions.isEmpty();
+		}
+	}
+
+	/** @param offset what to add to the time to get one that still means something after a restart */
+	public Answers answers(long now, long offset) {
+		List<Answer> places = new ArrayList<>();
+		this.cells.forEach((cell, samples) -> {
+			for (Sample sample : samples) {
+				if (now - sample.checked.time > KEEP) continue;
+				places.add(new Answer(cell.size, sample.x, sample.y, sample.z, sample.ids, sample.hidden, sample.refused, sample.checked.moved(offset)));
+			}
+		});
+		Map<String, Checked> regions = new HashMap<>();
+		this.updated.forEach((id, checked) -> {
+			if (now - checked.time <= KEEP) regions.put(id, checked.moved(offset));
+		});
+		return new Answers(places, regions, Set.copyOf(this.unavailable), this.complete == null ? null : this.complete.moved(offset));
+	}
+
+	/** Only after {@link #restore}, and only if it is certain that they are about this world. */
+	public void restoreAnswers(Answers answers, long now, long offset) {
+		for (Answer answer : answers.places) {
+			// A clock that was changed must not make answers last forever
+			if (answer.checked.time - offset > now || now - (answer.checked.time - offset) > KEEP) continue;
+			Cell cell = new Cell(answer.size, Math.floorDiv(answer.x, answer.size), Math.floorDiv(answer.y, answer.size * 2), Math.floorDiv(answer.z, answer.size));
+			this.cells.computeIfAbsent(cell, key -> new ArrayList<>(1)).add(new Sample(answer.x, answer.y, answer.z, answer.ids, answer.hidden, answer.refused,
+					answer.checked.moved(-offset)));
+		}
+		answers.regions.forEach((id, checked) -> {
+			if (this.regions.containsKey(id) && checked.time - offset <= now) this.updated.put(id, checked.moved(-offset));
+		});
+		this.unavailable.addAll(answers.unavailable);
+		if (answers.complete != null && answers.complete.time - offset <= now) this.complete = answers.complete.moved(-offset);
 		this.changedEverywhere();
 	}
 
 	public Collection<Region> regions() {
 		return List.copyOf(this.regions.values());
+	}
+
+	/** Only the regions and their outlines, without what the server said about single spots. */
+	Supplier<RegionMap> copyBorders() {
+		RegionMap copy = new RegionMap();
+		Collection<Region> now = this.regions();
+		for (Region region : now) {
+			if (region.type() == Region.Type.POLYGON) copy.shapes.put(region.id(), this.shape(region.id()).copy());
+		}
+		copy.bypass = this.bypass;
+		return () -> {
+			now.forEach(copy::store);
+			return copy;
+		};
+	}
+
+	/** Every region that touches the square at any height, except for the global one. */
+	void regionsInColumns(int x, int z, int size, Collection<Region> target) {
+		this.index.touching(x, z, size, target);
+	}
+
+	Region region(String id) {
+		return this.regions.get(id);
+	}
+
+	boolean bypass() {
+		return this.bypass;
 	}
 
 	/** Every region that touches the cube, except for the global one. */

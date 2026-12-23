@@ -38,7 +38,6 @@ public abstract class PreparedRenderTypeMixin {
 		try {
 			original.call(info, pass);
 		} catch (RuntimeException e) {
-			if (!FaceStore.isOwn(this.name)) throw e;
 			this.rightshand$giveUp(pass, e);
 		}
 	}
@@ -48,14 +47,13 @@ public abstract class PreparedRenderTypeMixin {
 		try {
 			original.call(info, stage, pass);
 		} catch (RuntimeException e) {
-			if (!FaceStore.isOwn(this.name)) throw e;
 			this.rightshand$giveUp(pass, e);
 		}
 	}
 
 	@Unique
 	private void rightshand$giveUp(RenderPass pass, RuntimeException reason) {
-		FaceStore.fail(reason);
+		if (!FaceStore.fail(this.name, reason)) throw reason;
 		// Opened by the method that did not get to its end
 		pass.popDebugGroup();
 	}

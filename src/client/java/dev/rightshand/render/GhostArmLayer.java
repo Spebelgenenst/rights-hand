@@ -26,6 +26,7 @@ public final class GhostArmLayer extends RenderLayer<AvatarRenderState, PlayerMo
 	public GhostArmLayer(RenderLayerParent<AvatarRenderState, PlayerModel> renderer) {
 		super(renderer);
 		PlayerModel model = renderer.getModel();
+		((PlayerBody) model).rightshand$setBody();
 		this.rightArm = new ArmModel(model, model.rightArm);
 		this.leftArm = new ArmModel(model, model.leftArm);
 	}

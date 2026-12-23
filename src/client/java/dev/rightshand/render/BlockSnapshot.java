@@ -41,7 +41,7 @@ final class BlockSnapshot implements BlockGetter {
 	}
 
 	private static PalettedContainer<BlockState> copy(ClientLevel level, int x, int y, int z) {
-		if (y < level.getMinSectionY() || y > level.getMaxSectionY() || !level.hasChunk(x, z)) return null;
+		if (y < level.getMinSectionY() || y > level.getMaxSectionY() || !level.getChunkSource().hasChunk(x, z)) return null;
 		LevelChunkSection section = level.getChunk(x, z).getSection(level.getSectionIndexFromSectionY(y));
 		return section.hasOnlyAir() ? null : section.getStates().copy();
 	}
