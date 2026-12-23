@@ -3,7 +3,7 @@
 	"id": "rightshand",
 	"version": "${version}",
 	"name": "Rights Hand",
-	"description": "See where you may build. Your hand and held item disappear or fade wherever you have no WorldGuard rights, and an overlay marks these areas and your own regions. Works on any server with WorldGuard, no extra plugin needed.",
+	"description": "See where you may build. Your hand and held item disappear or fade wherever you have no WorldGuard rights, and an overlay marks these areas and your own regions. Works on any server with WorldGuard, no extra plugin needed. An optional server plugin makes it exact.",
 	"authors": [],
 	"license": "GPL-3.0-only",
 	"icon": "assets/rightshand/icon.png",
@@ -15,7 +15,7 @@
 	"mixins": ["rightshand.mixins.json"],
 	"depends": {
 		"fabricloader": ">=0.19.5",
-		"minecraft": ">=26.3 <26.5",
+		"minecraft": "${minecraft}",
 		"java": ">=25",
 		"fabric-api": "*"
 	},

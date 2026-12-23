@@ -6,7 +6,6 @@ import java.util.List;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.fog.FogData;
 import net.minecraft.client.renderer.rendertype.RenderType;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
 
@@ -37,7 +36,7 @@ record OverlayView(Vec3 eye, int range, FogData fog, AreaMesh.Layer layer) {
 	}
 
 	void submitLines(PoseStack poseStack, SubmitNodeCollector collector, List<AreaMesh> meshes, int color, int kind) {
-		collector.submitCustomGeometry(poseStack, RenderTypes.linesTranslucentNoDepthWrite(), (pose, buffer) -> {
+		collector.submitCustomGeometry(poseStack, TintPipeline.lines(), (pose, buffer) -> {
 			for (AreaMesh mesh : meshes) {
 				if (mesh.lines().length > 0) this.drawLines(mesh, pose, buffer, color, kind);
 			}

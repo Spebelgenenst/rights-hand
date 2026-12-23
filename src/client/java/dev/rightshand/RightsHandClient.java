@@ -8,9 +8,11 @@ import dev.rightshand.region.PlayerIdentity;
 import dev.rightshand.region.RegionMap;
 import dev.rightshand.region.RegionTracker;
 import dev.rightshand.region.Rights;
+import dev.rightshand.region.ServerRegions;
 import dev.rightshand.render.AreaOverlay;
 import dev.rightshand.render.GhostArmLayer;
 import dev.rightshand.render.HandVisibility;
+import java.io.IOException;
 import java.util.List;
 import java.util.regex.Pattern;
 import net.fabricmc.api.ClientModInitializer;
@@ -50,8 +52,20 @@ public final class RightsHandClient implements ClientModInitializer {
 	/** The world name inside the click actions of WorldGuard's region info. */
 	private static final Pattern WORLD_NAME = Pattern.compile("^/rg \\w+ -w \"([^\"]+)\" ");
 
+	/** How long to wait for the server plugin before asking with commands instead, in ms. */
+	private static final long PLUGIN_TIMEOUT = 3_000;
+
+	/** How long the server plugin may take to answer after joining, before the first command is sent in ms. */
+	private static final long PLUGIN_GREETING = 500;
+	private static final ServerRegions PLUGIN = new ServerRegions();
+
 	private static ModConfig config;
 	private static RegionTracker tracker;
+	/** The world the plugin talks about. */
+	private static ClientLevel pluginLevel;
+	/** When the plugin last knew the place of the player. */
+	private static long pluginKnew;
+	private static long joined;
 	private static RegionStore store;
 	private static ClientLevel level;
 	private static PlayerIdentity identity;
@@ -83,6 +97,7 @@ public final class RightsHandClient implements ClientModInitializer {
 			tickOverlay(minecraft);
 		});
 		ClientChunkEvents.CHUNK_LOAD.register((chunkLevel, chunk) -> AreaOverlay.chunkLoaded(chunk.getPos().x(), chunk.getPos().z()));
+		PluginMessage.register(RightsHandClient::pluginMessage);
 		ClientPlayConnectionEvents.JOIN.register((connection, packets, minecraft) -> join(minecraft));
 		ClientLifecycleEvents.CLIENT_STOPPING.register(minecraft -> {
 			leave();
@@ -118,6 +133,15 @@ public final class RightsHandClient implements ClientModInitializer {
 		config = new ModConfig();
 	}
 
+	/** Whether the server has the plugin that tells everything by itself. */
+	public static boolean hasServerPlugin() {
+		return PLUGIN.isActive();
+	}
+
+	public static ServerRegions serverRegions() {
+		return PLUGIN;
+	}
+
 	public static void settingsChanged() {
 		identity = null;
 		lastPosition = null;
@@ -133,7 +157,34 @@ public final class RightsHandClient implements ClientModInitializer {
 		store = server == null || minecraft.hasSingleplayerServer() ? null : new RegionStore(server.ip);
 		level = minecraft.level;
 		tracker.changeServer(guessWorld());
+		PLUGIN.reset();
+		joined = now();
 		settingsChanged();
+	}
+
+	private static void pluginMessage(byte[] message) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.player == null || store == null) return;
+		try {
+			if (PLUGIN.accept(message, minecraft.player.getUUID().toString())) {
+				// Can come before the next tick notices the new world
+				pluginLevel = minecraft.level;
+				pluginKnew = now();
+			}
+		} catch (IOException e) {
+			LOGGER.warn("Could not read what the server plugin sent, using commands instead", e);
+			PLUGIN.reset();
+		}
+		lastPosition = null;
+	}
+
+	private static boolean pluginKnows(BlockPos position) {
+		return pluginLevel == level && PLUGIN.covers(position.getX(), position.getZ());
+	}
+
+	/** After a teleport the plugin needs a moment. If it takes longer, the mod helps itself. */
+	private static boolean waitsForPlugin(long now) {
+		return PLUGIN.isActive() && now - pluginKnew < PLUGIN_TIMEOUT;
 	}
 
 	private static void leave() {
@@ -141,6 +192,8 @@ public final class RightsHandClient implements ClientModInitializer {
 		store = null;
 		level = null;
 		commandListed = false;
+		PLUGIN.reset();
+		pluginLevel = null;
 		rights = Rights.UNKNOWN;
 		tracker.changeServer(null);
 	}
@@ -162,12 +215,14 @@ public final class RightsHandClient implements ClientModInitializer {
 		BlockPos position = player.blockPosition();
 		long now = now();
 		RegionTracker.Settings settings = config.trackerSettings();
-		if (player.isAlive() && commandListed) {
+		boolean known = pluginKnows(position);
+		if (known) pluginKnew = now;
+		if (!known && player.isAlive() && commandListed && now - joined > PLUGIN_GREETING && !waitsForPlugin(now)) {
 			tracker.tick(position.getX(), position.getY(), position.getZ(), now, settings);
 		}
 
 		// Nothing moved and nothing was learned: the answer is still the same. Once per second is for expiring deny messages.
-		int version = tracker.map().version();
+		int version = known ? PLUGIN.map().version() : tracker.map().version();
 		if (!position.equals(lastPosition) || version != lastVersion || ticks % 20 == 0) {
 			lastPosition = position;
 			lastVersion = version;
@@ -187,14 +242,26 @@ public final class RightsHandClient implements ClientModInitializer {
 		LocalPlayer player = minecraft.player;
 		if (player == null || store == null || !config.enabled || !config.overlay && !config.overlayOwn || !config.overlayInAdventure && isAdventure()) {
 			AreaOverlay.clear();
+			return;
+		}
+		boolean wait = waitsForPlugin(now());
+		if (wait && pluginLevel != minecraft.level) {
+			AreaOverlay.clear();
 		} else {
-			AreaOverlay.tick(minecraft.level, player.blockPosition(), tracker.areas(), identity(player), config);
+			RegionMap areas = wait ? PLUGIN.map() : tracker.areas();
+			AreaOverlay.tick(minecraft.level, player.blockPosition(), areas, identity(player), config);
 		}
 	}
 
 	private static void update(LocalPlayer player, BlockPos position, long now, RegionTracker.Settings settings) {
 		Rights before = rights;
-		rights = tracker.rights(position.getX(), position.getY(), position.getZ(), now, identity(player), config.right, settings);
+		if (pluginKnows(position)) {
+			rights = PLUGIN.rights(position.getX(), position.getY(), position.getZ(), identity(player), config.right);
+		} else if (waitsForPlugin(now)) {
+			return;
+		} else {
+			rights = tracker.rights(position.getX(), position.getY(), position.getZ(), now, identity(player), config.right, settings);
+		}
 		if (config.showNotice && before != rights && rights != Rights.UNKNOWN && (before != Rights.UNKNOWN || rights == Rights.DENIED)) {
 			player.sendOverlayMessage(Component.translatable(rights == Rights.DENIED ? "rightshand.notice.denied" : "rightshand.notice.allowed"));
 		}

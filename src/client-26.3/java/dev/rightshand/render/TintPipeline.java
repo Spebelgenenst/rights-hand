@@ -20,6 +20,7 @@ import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.client.renderer.rendertype.LayeringTransform;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.rendertype.TextureTransform;
 import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
@@ -54,6 +55,11 @@ final class TintPipeline {
 				.setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
 				.setTextureTransform(new TextureTransform("rightshand_settings", settings))
 				.createRenderSetup());
+	}
+
+	/** Lines that do not hide what is behind them. */
+	static RenderType lines() {
+		return RenderTypes.linesTranslucentNoDepthWrite();
 	}
 
 	/** @param stage the pass of "Improved Transparency", or null without it */

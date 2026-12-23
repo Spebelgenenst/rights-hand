@@ -69,7 +69,7 @@ public final class ConfigScreen extends OptionsSubScreen {
 		this.list.addBig(toggle("overlay_own", config.overlayOwn, value -> config.overlayOwn = value));
 		this.addColor(() -> config.ownColor, value -> config.ownColor = value);
 
-		this.list.addHeader(Component.translatable("rightshand.header.detection"));
+		this.list.addHeader(Component.translatable(RightsHandClient.hasServerPlugin() ? "rightshand.header.detection_plugin" : "rightshand.header.detection"));
 		this.list.addSmall(
 				choice("detection", RegionTracker.Mode.values(), config.detection, value -> config.detection = value),
 				choice("right", Right.values(), config.right, value -> config.right = value));

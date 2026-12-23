@@ -8,72 +8,51 @@ import dev.rightshand.mixin.RenderTypeAccessor;
 import dev.rightshand.mixin.TextureBindingAccessor;
 import java.util.List;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.model.Model;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.ItemFeatureRenderer;
-import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.gizmos.DrawableGizmoPrimitives;
-import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
-import net.minecraft.client.renderer.texture.UvMapping;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
-import net.minecraft.client.resources.model.geometry.ItemQuads;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Quaternionf;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Passes everything on to the real collector, but with less opacity. Most items are drawn with render
+ * What {@link FadingCollector} does the same way in every Minecraft version.
+ *
+ * <p>Passes everything on to the real collector, but with less opacity. Most items are drawn with render
  * types that cannot blend, these are swapped for the translucent one with the same texture.
  */
-public class FadingCollector implements OrderedSubmitNodeCollector {
+abstract class FadingBase implements OrderedSubmitNodeCollector {
 	private static final String MAIN_TEXTURE = "Sampler0";
 
-	private final OrderedSubmitNodeCollector target;
+	protected final OrderedSubmitNodeCollector target;
 	protected final float alpha;
 
-	private FadingCollector(OrderedSubmitNodeCollector target, float alpha) {
+	protected FadingBase(OrderedSubmitNodeCollector target, float alpha) {
 		this.target = target;
 		this.alpha = alpha;
 	}
 
-	/** @return the collector itself for full opacity, otherwise one that fades or drops what it gets */
-	public static SubmitNodeCollector of(SubmitNodeCollector target, float alpha) {
-		return alpha >= 1 ? target : new Root(target, alpha);
-	}
-
-	private static final class Root extends FadingCollector implements SubmitNodeCollector {
-		private final SubmitNodeCollector target;
-
-		private Root(SubmitNodeCollector target, float alpha) {
-			super(target, alpha);
-			this.target = target;
-		}
-
-		@Override
-		public OrderedSubmitNodeCollector order(int order) {
-			return new FadingCollector(this.target.order(order), this.alpha);
-		}
-	}
-
-	private boolean hidden() {
+	protected boolean hidden() {
 		return this.alpha <= 0;
 	}
 
-	private int fade(int color) {
+	protected abstract VertexConsumer fading(VertexConsumer buffer);
+
+	protected int fade(int color) {
 		return ARGB.multiplyAlpha(color, this.alpha);
 	}
 
@@ -82,31 +61,26 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 		return binding == null ? null : ((TextureBindingAccessor) binding).rightshand$location();
 	}
 
-	@Override
-	public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType, int lightCoords,
-			int overlayCoords, int tintedColor, @Nullable UvMapping uvMapping, int outlineColor) {
-		if (this.hidden()) return;
-		Identifier texture = texture(renderType);
-		if (renderType.hasBlending()) {
+	/** @return the render type to use instead so that it can blend, or null to draw nothing */
+	protected static @Nullable RenderType blending(RenderType type) {
+		Identifier texture = texture(type);
+		if (type.hasBlending()) {
 			// A glint layer on its own ignores opacity and would stay at full strength
-			if (ItemFeatureRenderer.ENCHANTED_GLINT_ITEM.equals(texture) || ItemFeatureRenderer.ENCHANTED_GLINT_ARMOR.equals(texture)) return;
-		} else if (texture != null) {
-			renderType = RenderTypes.entityTranslucent(texture);
+			boolean glint = ItemFeatureRenderer.ENCHANTED_GLINT_ITEM.equals(texture) || ItemFeatureRenderer.ENCHANTED_GLINT_ARMOR.equals(texture);
+			return glint ? null : type;
 		}
-		this.target.submitModel(model, state, poseStack, renderType, lightCoords, overlayCoords, this.fade(tintedColor), uvMapping, outlineColor);
+		return texture == null ? type : RenderTypes.entityTranslucent(texture);
 	}
 
-	@Override
-	public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords, int overlayCoords, int outlineColor,
-			int[] tintLayers, ItemQuads quads, ItemStackRenderState.FoilType foilType) {
+	protected void submitQuads(PoseStack poseStack, int lightCoords, int overlayCoords, int[] tintLayers, List<BakedQuad> quads) {
 		if (this.hidden() || quads.isEmpty()) return;
 		// All quads of an item normally share one texture atlas
-		Identifier atlas = quads.all().getFirst().materialInfo().sprite().atlasLocation();
+		Identifier atlas = quads.getFirst().materialInfo().sprite().atlasLocation();
 		this.target.submitCustomGeometry(poseStack, RenderTypes.itemTranslucent(atlas), (pose, buffer) -> {
 			QuadInstance instance = new QuadInstance();
 			instance.setLightCoords(lightCoords);
 			instance.setOverlayCoords(overlayCoords);
-			for (BakedQuad quad : quads.all()) {
+			for (BakedQuad quad : quads) {
 				BakedQuad.MaterialInfo material = quad.materialInfo();
 				if (!material.sprite().atlasLocation().equals(atlas)) continue;
 				int layer = material.tintIndex();
@@ -120,7 +94,7 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 	@Override
 	public void submitCustomGeometry(PoseStack poseStack, RenderType renderType, SubmitNodeCollector.CustomGeometryRenderer renderer) {
 		if (this.hidden()) return;
-		this.target.submitCustomGeometry(poseStack, renderType, (pose, buffer) -> renderer.render(pose, new FadingVertices(buffer)));
+		this.target.submitCustomGeometry(poseStack, renderType, (pose, buffer) -> renderer.render(pose, this.fading(buffer)));
 	}
 
 	@Override
@@ -128,11 +102,6 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 			int lightCoords, int color, int backgroundColor, int outlineColor) {
 		if (this.hidden()) return;
 		this.target.submitText(poseStack, x, y, string, dropShadow, displayMode, lightCoords, this.fade(color), this.fade(backgroundColor), outlineColor);
-	}
-
-	@Override
-	public void submitTextBackground(PoseStack poseStack, float x0, float y0, float x1, float y1, int color, Font.DisplayMode displayMode, int lightCoords) {
-		if (!this.hidden()) this.target.submitTextBackground(poseStack, x0, y0, x1, y1, this.fade(color), displayMode, lightCoords);
 	}
 
 	// The rest is not used by hands and items. It is passed on unchanged unless everything is hidden.
@@ -159,14 +128,6 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 	}
 
 	@Override
-	public <S> void submitCrumblingOverlay(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType, int lightCoords,
-			int overlayCoords, int tintedColor, ModelFeatureRenderer.CrumblingOverlay crumblingOverlay) {
-		if (!this.hidden()) {
-			this.target.submitCrumblingOverlay(model, state, poseStack, renderType, lightCoords, overlayCoords, tintedColor, crumblingOverlay);
-		}
-	}
-
-	@Override
 	public void submitMovingBlock(PoseStack poseStack, MovingBlockRenderState movingBlock, int outlineColor) {
 		if (!this.hidden()) this.target.submitMovingBlock(poseStack, movingBlock, outlineColor);
 	}
@@ -175,11 +136,6 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 	public void submitBlockModel(PoseStack poseStack, RenderType renderType, List<BlockStateModelPart> parts, int[] tintLayers, int lightCoords,
 			int overlayCoords, int outlineColor) {
 		if (!this.hidden()) this.target.submitBlockModel(poseStack, renderType, parts, tintLayers, lightCoords, overlayCoords, outlineColor);
-	}
-
-	@Override
-	public void submitBreakingBlockModel(PoseStack poseStack, List<BlockStateModelPart> parts, int progress, boolean isBlockTranslucent) {
-		if (!this.hidden()) this.target.submitBreakingBlockModel(poseStack, parts, progress, isBlockTranslucent);
 	}
 
 	@Override
@@ -198,10 +154,10 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 	}
 
 	/** Scales the alpha of every vertex color. */
-	private final class FadingVertices implements VertexConsumer {
-		private final VertexConsumer buffer;
+	protected abstract class FadingVertices implements VertexConsumer {
+		protected final VertexConsumer buffer;
 
-		private FadingVertices(VertexConsumer buffer) {
+		protected FadingVertices(VertexConsumer buffer) {
 			this.buffer = buffer;
 		}
 
@@ -213,13 +169,13 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 
 		@Override
 		public VertexConsumer setColor(int r, int g, int b, int a) {
-			this.buffer.setColor(r, g, b, Math.round(a * FadingCollector.this.alpha));
+			this.buffer.setColor(r, g, b, Math.round(a * FadingBase.this.alpha));
 			return this;
 		}
 
 		@Override
 		public VertexConsumer setColor(int color) {
-			this.buffer.setColor(FadingCollector.this.fade(color));
+			this.buffer.setColor(FadingBase.this.fade(color));
 			return this;
 		}
 
@@ -238,12 +194,6 @@ public class FadingCollector implements OrderedSubmitNodeCollector {
 		@Override
 		public VertexConsumer setUv2(int u, int v) {
 			this.buffer.setUv2(u, v);
-			return this;
-		}
-
-		@Override
-		public VertexConsumer setUv3(float u, float v) {
-			this.buffer.setUv3(u, v);
 			return this;
 		}
 

@@ -4,11 +4,15 @@ plugins {
 
 // Dependencies per supported Minecraft version
 def targets = [
+	'26.2'  : [fabricApi: '0.161.2+26.2', modmenu: '20.0.5', sodium: 'mc26.2-0.9.4-fabric'],
 	'26.3'  : [fabricApi: '0.170.0+26.3', modmenu: '21.0.3', sodium: 'mc26.3-0.9.4-fabric'],
 	'26.4.1': [fabricApi: '0.170.1+26.4.1', modmenu: '22.0.0-rc.3', sodium: 'mc26.4-0.9.4-fabric']
 ]
 def target = targets[project.mc]
 if (target == null) throw new GradleException("Unsupported -Pmc=${project.mc}, choose one of ${targets.keySet()}")
+
+// 26.2 draws in another way and needs its own jar, one jar works for all newer versions
+def old = project.mc == '26.2'
 
 // Keep the outputs of the versions apart so both can be tested one after the other.
 layout.buildDirectory = file("build/${project.mc}")
@@ -28,6 +32,8 @@ repositories {
 
 loom {
 	splitEnvironmentSourceSets()
+	// What differs between the versions is in src/client-26.2 and src/client-26.3
+	sourceSets.client.java.srcDir(old ? 'src/client-26.2/java' : 'src/client-26.3/java')
 
 	mods {
 		"rightshand" {
@@ -44,6 +50,8 @@ afterEvaluate {
 		programArgs '--username', 'Tester'
 		vmArg '-Dfabric.client.gametest.disableNetworkSynchronizer=true'
 		vmArg "-Drightshand.port=${project.findProperty('testPort') ?: 0}"
+		// nearby or visited, like in the config of the plugin
+		if (project.hasProperty('testPlugin')) vmArg "-Drightshand.plugin=${project.testPlugin}"
 		if (project.hasProperty('simpleOverlay')) vmArg '-Drightshand.simpleOverlay=true'
 		vmArg "-Drightshand.pictures=${project.hasProperty('testPictures') ? project.testPictures ?: 'items,hands,extra,overlay' : ''}"
 	}
@@ -76,10 +84,32 @@ dependencies {
 	testImplementation sourceSets.client.output
 }
 
+if (old) {
+	// Most of what the overlay needs from the game only moved to other packages in 26.3
+	def moved = [
+		'com.mojang.renderpearl.api.commands.'          : 'com.mojang.blaze3d.systems.',
+		'com.mojang.renderpearl.api.pipeline.IndexType;': 'com.mojang.blaze3d.IndexType;',
+		'com.mojang.renderpearl.api.'                   : 'com.mojang.blaze3d.'
+	]
+	def translate = tasks.register('translateSources', Sync) {
+		inputs.property 'moved', moved
+		from 'src/client/java'
+		into layout.buildDirectory.dir('translated')
+		filter { line -> line.startsWith('import ') ? moved.inject(line) { text, from, to -> text.replace(from, to) } : line }
+	}
+	sourceSets.client.java.setSrcDirs([translate, 'src/client-26.2/java'])
+}
+
 processClientResources {
-	def version = project.version
-	inputs.property 'version', version
-	filesMatching('fabric.mod.json') { expand 'version': version }
+	def values = [version: project.version, minecraft: old ? '>=26.2 <26.3' : '>=26.3 <26.5']
+	inputs.properties values
+	filesMatching('fabric.mod.json') { expand values }
+	// The shaders of the game use their own word for including others until 26.2, and find inputs by name
+	def oldShaders = old
+	inputs.property 'oldShaders', oldShaders
+	filesMatching('**/*.vsh') {
+		if (oldShaders) filter { it.startsWith('#extension') ? '' : it.replace('#include', '#moj_import').replaceFirst(/^layout\(location = 0\) /, '') }
+	}
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -90,5 +120,7 @@ tasks.withType(JavaCompile).configureEach {
 test { useJUnitPlatform() }
 
 base { archivesName = 'rights-hand' }
+
+tasks.named('jar') { archiveClassifier = old ? 'mc26.2' : 'mc26.3-26.4.1' }
 
 jar { from('LICENSE') }

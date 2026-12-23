@@ -69,6 +69,8 @@ public final class RegionMap {
 	private final Set<String> named = new LinkedHashSet<>();
 	/** The outlines of the polygons, as far as they are known. */
 	private final Map<String, PolygonShape> shapes = new HashMap<>();
+	/** Whether the player may build everywhere, only the server plugin tells this. */
+	private boolean bypass;
 	private int version;
 	private int areaVersion;
 	/** The latest changes of the known areas, oldest first. */
@@ -223,6 +225,41 @@ public final class RegionMap {
 		this.changed(region);
 	}
 
+	/** @param corners x and z of every corner of a polygon, otherwise null */
+	public record ExactRegion(Region region, int[] corners) { }
+
+	/** Takes over what the server plugin tells. Unlike the answers to commands this is complete, so nothing is left to ask. */
+	public void update(Collection<ExactRegion> changed, Collection<String> removed, boolean bypass) {
+		boolean many = this.bypass != bypass || changed.size() + removed.size() > MAX_CHANGES / 4;
+		this.bypass = bypass;
+		if (many) this.changedEverywhere();
+		for (String id : removed) {
+			this.shapes.remove(id);
+			Region old = this.regions.remove(id);
+			if (old == null) continue;
+			this.index.remove(old);
+			if (!many) this.changed(old);
+		}
+		for (ExactRegion exact : changed) {
+			Region region = exact.region();
+			Region old = this.store(region);
+			this.shapes.remove(region.id());
+			if (exact.corners() != null) this.shapes.put(region.id(), PolygonShape.exact(exact.corners()));
+			if (many) continue;
+			if (old != null) this.changed(old);
+			this.changed(region);
+		}
+	}
+
+	/** The regions at a spot, only by the known borders. */
+	Set<String> known(int x, int y, int z) {
+		Set<String> here = new LinkedHashSet<>();
+		for (Region region : this.index.at(x, y, z)) {
+			if (region.type() != Region.Type.POLYGON || this.shape(region.id()).contains(x, z)) here.add(region.id());
+		}
+		return here;
+	}
+
 	/** @return the region that had this name before, or null */
 	private Region store(Region region) {
 		Region old = this.regions.put(region.id(), region);
@@ -311,6 +348,7 @@ public final class RegionMap {
 
 	/** Judges by the regions known so far. @return UNKNOWN if that is none of them */
 	public Rights rights(Collection<String> ids, PlayerIdentity player, Right right) {
+		if (this.bypass) return Rights.ALLOWED;
 		List<Region> here = new ArrayList<>();
 		for (String id : ids) {
 			Region region = this.regions.get(id);
