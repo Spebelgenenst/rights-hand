@@ -54,6 +54,14 @@ public final class ServerTest implements FabricClientGameTest {
 		this.rcon.run("gamemode survival Tester");
 		this.rcon.run("clear Tester");
 
+		String plugin = System.getProperty("rightshand.plugin", "");
+		if (!plugin.isEmpty()) {
+			this.checkPlugin(plugin.equals("nearby"));
+			this.leave();
+			this.context.setScreen(TitleScreen::new);
+			this.log("PLUGIN-PASSED");
+			return;
+		}
 		if (System.getProperty("rightshand.pictures", "").contains("only-overlay")) {
 			this.takeWaterPictures();
 			this.takeOverlayPictures();
@@ -233,6 +241,120 @@ public final class ServerTest implements FabricClientGameTest {
 		this.leave();
 		this.context.setScreen(TitleScreen::new);
 		this.log("ALL-PASSED");
+	}
+
+	/** With the optional plugin on the server. @param nearby whether it tells about regions the player has not been in */
+	private void checkPlugin(boolean nearby) {
+		this.configure(config -> { });
+		this.rcon.run("deop Tester");
+		this.await("the plugin", () -> RightsHandClient.hasServerPlugin() && RightsHandClient.serverRegions().covers(0, 0));
+
+		// Everything around is known before going there
+		this.check("the city is known: " + this.pluginRegions(), this.pluginRegions() >= 9 == nearby);
+		if (nearby) {
+			this.rcon.run("gamemode spectator Tester");
+			this.view("plugin_polygon", 115, -20, 0, 0, 89, config -> config.overlayRange = 0);
+			this.rcon.run("gamemode survival Tester");
+			this.configure(config -> { });
+		}
+
+		int[][] spots = {{-6, 0, 1}, {5, 0, 1}, {24, 0, 0}, {45, 0, 0}, {54, 0, 1}, {103, 0, 0}, {129, 15, 1}, {106, 10, 0}, {108, 10, 1},
+				{12, 52, 0}, {17, 57, 1}, {22, 52, 0}, {27, 52, 0}, {27, 56, 1}, {5, 45, 1}};
+		for (int[] spot : spots) {
+			Rights expected = spot[2] == 1 ? Rights.ALLOWED : Rights.DENIED;
+			this.teleport(spot[0], spot[1]);
+			// Visited regions are sent when entering them
+			this.pause(nearby ? 2 : 8);
+			this.check("at once at " + Arrays.toString(spot) + " but is " + this.rights(), this.rights() == expected);
+			this.check("the server agrees at " + Arrays.toString(spot), this.canReallyBreak(spot[0], spot[1] + 1) == (spot[2] == 1));
+		}
+		this.check("every visited region is known", this.pluginRegions() >= 9);
+		this.log("PLUGIN-SPOTS");
+
+		// Changes arrive by themselves
+		this.teleport(24, 0);
+		this.pushed("rg flag -w world bobs build allow", Rights.ALLOWED);
+		this.pushed("rg flag -w world bobs build", Rights.DENIED);
+		String uuid = this.context.computeOnClient(minecraft -> minecraft.player.getUUID().toString());
+		this.pushed("rg addmember -w world bobs " + uuid, Rights.ALLOWED);
+		this.pushed("rg removemember -w world bobs " + uuid, Rights.DENIED);
+		this.pushed("op Tester", Rights.ALLOWED);
+		this.check("operators can really build", this.canReallyBreak(24, 1));
+		this.pushed("deop Tester", Rights.DENIED);
+		this.teleport(-6, 0);
+		this.pushed("rg flag -w world __global__ passthrough deny", Rights.DENIED);
+		this.pushed("rg flag -w world __global__ passthrough", Rights.ALLOWED);
+		this.log("PLUGIN-CHANGES");
+
+		// The overlay follows, too
+		this.teleport(24, 0);
+		this.configure(config -> {
+			config.overlay = true;
+			config.overlayOwn = true;
+		});
+		this.await("overlay", () -> AreaOverlay.size()[0] > 0 && AreaOverlay.size()[2] > 0);
+		this.rcon.run("op Tester");
+		this.await("no red overlay for operators", () -> AreaOverlay.size()[0] == 0 && AreaOverlay.size()[2] > 0);
+		this.rcon.run("deop Tester");
+		this.await("overlay again", () -> AreaOverlay.size()[0] > 0);
+		this.log("PLUGIN-OVERLAY");
+
+		// Other worlds, far away, and back
+		this.rcon.run("execute in minecraft:the_nether run tp Tester 24 100 0");
+		this.await("no regions in the nether", () -> this.rights() == Rights.ALLOWED && RightsHandClient.serverRegions().covers(24, 0));
+		this.check("only the global region", this.pluginRegions() == 1);
+		this.check("no overlay", this.overlaySize()[0] == 0);
+		this.rcon.run("execute in minecraft:overworld run tp Tester 24.5 -60 0.5");
+		this.await("back", () -> this.rights() == Rights.DENIED);
+		this.rcon.run("tp Tester 3000 100 3000");
+		this.await("far away", () -> this.rights() == Rights.ALLOWED);
+		this.check("forgets what is far away", this.pluginRegions() == 1);
+		this.teleport(24, 0);
+		this.await("back again", () -> this.rights() == Rights.DENIED);
+		this.await("overlay is back", () -> AreaOverlay.size()[0] > 0);
+		this.rcon.run("kill Tester");
+		this.pause(10);
+		this.context.runOnClient(minecraft -> minecraft.player.respawn());
+		this.await("respawned", () -> this.context.computeOnClient(minecraft -> minecraft.player != null && minecraft.player.isAlive()));
+		this.teleport(24, 0);
+		this.await("rights after dying", () -> this.rights() == Rights.DENIED);
+		this.log("PLUGIN-WORLDS");
+
+		this.context.setScreen(() -> new ConfigScreen(null));
+		this.context.runOnClient(minecraft -> minecraft.gui.screen().mouseScrolled(400, 200, 0, -100));
+		this.pause(5);
+		this.context.takeScreenshot("settings_plugin");
+		this.context.clickScreenButton("gui.done");
+		this.configure(config -> { });
+		this.pause(5);
+
+		// The plugin starts while players are online
+		this.rcon.run("reload confirm");
+		this.await("the plugin after a reload", () -> RightsHandClient.hasServerPlugin() && RightsHandClient.serverRegions().covers(24, 0)
+				&& this.pluginRegions() >= 9 && this.rights() == Rights.DENIED);
+		this.log("PLUGIN-RELOAD");
+
+		// Without news from the plugin the mod asks by itself
+		this.check("no command was needed", this.context.computeOnClient(minecraft -> RightsHandClient.tracker().map().regions().isEmpty()));
+		this.context.runOnClient(minecraft -> RightsHandClient.serverRegions().reset());
+		this.check("nothing known by commands", this.pluginRegions() == 0);
+		this.await("asks with commands", () -> RightsHandClient.tracker().map().regions().stream().anyMatch(region -> region.id().equals("bobs")));
+		this.await("rights by commands", () -> this.rights() == Rights.DENIED);
+		this.log("PLUGIN-FALLBACK");
+	}
+
+	private int pluginRegions() {
+		return this.context.computeOnClient(minecraft -> RightsHandClient.serverRegions().map().regions().size());
+	}
+
+	/** The plugin looks for changes once per second, and WorldGuard itself remembers permissions for a moment. */
+	private void pushed(String command, Rights expected) {
+		this.pause(5);
+		this.check("different before " + command, this.rights() != Rights.UNKNOWN && this.rights() != expected);
+		this.rcon.run(command);
+		long start = System.nanoTime();
+		this.await(command, () -> this.rights() == expected);
+		this.log(command + " -> " + expected + " after " + (System.nanoTime() - start) / 1_000_000 + " ms");
 	}
 
 	private void join(String address) {
@@ -497,6 +619,14 @@ public final class ServerTest implements FabricClientGameTest {
 			}
 		}
 		this.camera(CameraType.FIRST_PERSON);
+		// The game draws maps in another way: large in both hands, small when the other hand holds something
+		this.rcon.run("clear Tester");
+		this.rcon.run("item replace entity Tester weapon.mainhand with filled_map[map_id=0]");
+		this.pause(12);
+		this.shots("map_large", "first", CameraType.FIRST_PERSON);
+		this.rcon.run("item replace entity Tester weapon.offhand with filled_map[map_id=0]");
+		this.pause(12);
+		this.shots("map_small", "first", CameraType.FIRST_PERSON);
 		this.rcon.run("clear Tester");
 	}
 

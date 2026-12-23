@@ -12,6 +12,7 @@
 	"rightshand.header.other_regions": "Other regions",
 	"rightshand.header.own_regions": "Your regions",
 	"rightshand.header.detection": "Detection",
+	"rightshand.header.detection_plugin": "Detection (answered by the server plugin)",
 
 	"rightshand.option.enabled": "Mod enabled",
 	"rightshand.option.enabled.tooltip": "Turns the whole mod on or off.",

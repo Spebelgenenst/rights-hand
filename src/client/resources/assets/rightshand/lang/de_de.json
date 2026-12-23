@@ -12,6 +12,7 @@
 	"rightshand.header.other_regions": "Andere Regionen",
 	"rightshand.header.own_regions": "Deine Regionen",
 	"rightshand.header.detection": "Erkennung",
+	"rightshand.header.detection_plugin": "Erkennung (durch das Server-Plugin)",
 
 	"rightshand.option.enabled": "Mod aktiv",
 	"rightshand.option.enabled.tooltip": "Schaltet die ganze Mod ein oder aus.",

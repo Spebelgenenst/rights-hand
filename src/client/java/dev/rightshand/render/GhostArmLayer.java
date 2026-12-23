@@ -40,8 +40,8 @@ public final class GhostArmLayer extends RenderLayer<AvatarRenderState, PlayerMo
 
 	private void submitArm(ArmModel arm, float alpha, PoseStack poseStack, SubmitNodeCollector collector, int lightCoords, AvatarRenderState state) {
 		if (alpha <= 0 || alpha >= 1) return;
-		collector.submitModel(arm, state, poseStack, RenderTypes.entityTranslucent(state.skin.body().texturePath()), lightCoords,
-				LivingEntityRenderer.getOverlayCoords(state, 0), ARGB.white(alpha), null, state.outlineColor);
+		FadingCollector.submitModel(collector, arm, state, poseStack, RenderTypes.entityTranslucent(state.skin.body().texturePath()), lightCoords,
+				LivingEntityRenderer.getOverlayCoords(state, 0), ARGB.white(alpha), state.outlineColor);
 	}
 
 	/** One arm of the player model with its sleeve, in the pose of the whole model. */
