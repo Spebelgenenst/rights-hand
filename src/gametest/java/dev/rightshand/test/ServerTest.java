@@ -23,7 +23,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 
-/** Plays on a real Paper server with WorldGuard, see README.md. Skipped unless -PtestPort is given. */
+/** Plays on a real Paper server with WorldGuard, see docs/development.md. Skipped unless -PtestPort is given. */
 public final class ServerTest implements FabricClientGameTest {
 	private ClientGameTestContext context;
 	private Rcon rcon;
