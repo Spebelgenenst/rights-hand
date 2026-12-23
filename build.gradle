@@ -46,7 +46,7 @@ loom {
 	}
 }
 
-// End-to-end test against a running Paper server with WorldGuard, see README.md
+// End-to-end test against a running Paper server with WorldGuard, see docs/development.md
 afterEvaluate {
 	loom.runs.named('clientGameTest') {
 		runDir = "build/${project.mc}/run/clientGameTest"
