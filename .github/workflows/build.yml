@@ -1,0 +1,78 @@
+# Builds the jars and runs the unit tests. Published releases get the jars attached.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Minecraft ${{ matrix.mc }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The jar from 26.3 is also for 26.4.1, which is only checked here
+        mc: ['26.2', '26.3', '26.4.1']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag with the version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(sed -n 's/^version=//p' gradle.properties)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG, but gradle.properties has version $version"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Build and test
+        env:
+          MC: ${{ matrix.mc }}
+        run: ./gradlew build "-Pmc=$MC"
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.mc != '26.4.1'
+        with:
+          name: rights-hand-mc${{ matrix.mc }}
+          path: build/${{ matrix.mc }}/libs/*.jar
+          if-no-files-found: error
+
+  release:
+    name: Attach the jars to the release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: jars
+          merge-multiple: true
+
+      # Jars with the same name are replaced
+      - name: Attach the jars
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" jars/*.jar --clobber
