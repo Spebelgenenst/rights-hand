@@ -15,6 +15,7 @@ Works with Minecraft 26.2, 26.3 and 26.4.1.
 ## Features
 
 - [Hides or fades](docs/settings.md#hands) hand and item, separately for first and third person
+- The same for [other players](docs/other-players.md) who may not build where they stand
 - [Overlay](docs/overlay.md) with tint, border lines and a grid
 - Two colors for your rights, or [a color for each region](docs/overlay.md#colors)
 - Regions and their names on [Xaero's Minimap and World Map](docs/maps.md)
@@ -27,8 +28,8 @@ Works with Minecraft 26.2, 26.3 and 26.4.1.
 
    | Minecraft | |
    |---|---|
-   | 26.2 | `rights-hand-1.6.0-mc26.2.jar` |
-   | 26.3 and 26.4.1 | `rights-hand-1.6.0-mc26.3-26.4.1.jar` |
+   | 26.2 | `rights-hand-1.7.0-mc26.2.jar` |
+   | 26.3 and 26.4.1 | `rights-hand-1.7.0-mc26.3-26.4.1.jar` |
 
 3. Put it into your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api).
 
@@ -41,6 +42,7 @@ In the game, **H** shows the overlay and **K** opens the settings. The next step
 |---|---|
 | [Getting started](docs/getting-started.md) | Install, first steps, keys and commands |
 | [Settings](docs/settings.md) | Every setting, both profiles and the settings file |
+| [Other players](docs/other-players.md) | When they lose their hands |
 | [Overlay](docs/overlay.md) | Colors, grid, land without a region, frame rate |
 | [Maps and names](docs/maps.md) | Xaero's Minimap and World Map |
 | [Fetch all regions](docs/pull.md) | `/rightshand pull` and its permissions |

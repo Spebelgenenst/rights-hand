@@ -27,7 +27,7 @@ Two buttons at the bottom replace **all** settings, also your server list, group
 |---|---|---|---|
 | Mod enabled | on | `enabled` | |
 | Hands | Off hand | `hands` | Main hand, off hand or both. The main hand is the left one if you play left-handed |
-| Hide hand in adventure | on | `hideInAdventure` | Also hides hand and item in adventure mode, even where you have rights and in singleplayer |
+| Hide hand in adventure | on | `hideInAdventure` | Also hides hand and item in adventure mode, even where you have rights and in singleplayer. The same for other players in adventure mode |
 | Show message | on | `showNotice` | Short text above the hotbar when your rights change |
 | Show region name | off | `showNames` | The message also says the name of the region, and also appears when you enter another region |
 | Fade duration | 200 ms | `fadeMillis` | |
@@ -40,6 +40,10 @@ First and third person each have their own values, in the file under `firstPerso
 | Hand opacity | 50 % | 0 % | `handOpacity` | 0 % is completely gone |
 | Remove item | on | on | `removeItem` | |
 | Item opacity | 50 % | 50 % | `itemOpacity` | |
+
+| Setting | Default | In the file | |
+|---|---|---|---|
+| Other players too | on | `otherPlayers` | [Other players](other-players.md) look the same while they have no rights where they stand |
 
 Armor is never hidden.
 

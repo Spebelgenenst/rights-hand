@@ -30,7 +30,7 @@ Everything is in `dev.rightshand`.
 
 | Package | |
 |---|---|
-| (none) | `RightsHandClient` connects everything: ticks, chat, keys, commands and the connection to the server |
+| (none) | `RightsHandClient` connects everything: ticks, chat, keys, commands and the connection to the server. `OtherPlayers` decides who else loses their hands |
 | `region` | The logic. It knows nothing about Minecraft, so unit tests can run it without the game |
 | `config` | Settings, their screen, the server list and the files with regions |
 | `render` | Hands and overlay |
@@ -78,6 +78,9 @@ replaces blocks and changes flags.** It needs offline mode, no whitelist, WorldE
 Add `Tester` while they are online or by UUID. In offline mode WorldGuard otherwise stores the UUID of the lower case
 name, which is a different player.
 
+WorldGuard also has to know the name of `Bob`: `/rg info city` must show it instead of an unknown UUID. Otherwise the check for
+other players fails, because nobody can tell who the owner is.
+
 ```
 ./gradlew runClientGameTest -PtestPort=25565
 ```
@@ -85,7 +88,7 @@ name, which is a different player.
 | Option | |
 |---|---|
 | `-Pmc=<version>` | The Minecraft version, which has to be the one of the server |
-| `-PtestPictures` | Also takes screenshots, in `build/<version>/run/clientGameTest/screenshots`. `-PtestPictures=only-overlay`, `only-regions` or `only-settings` only runs that part |
+| `-PtestPictures` | Also takes screenshots, in `build/<version>/run/clientGameTest/screenshots`. `-PtestPictures=only-overlay`, `only-regions`, `only-others` or `only-settings` only runs that part |
 | `-PwithSodium` | Together with Sodium |
 | `-PwithMaps` | Together with Xaero's maps |
 | `-PsimpleOverlay` | Draws the overlay the way it is done with Iris |

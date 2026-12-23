@@ -17,6 +17,9 @@ By default only the off hand disappears. Set "Hands" to "Main hand" or "Both".
 - If somebody just added you: press "Check rights again".
 - In adventure mode: that is "Hide hand in adventure".
 
+**Another player still has hands, or has none although they may build.**
+See [Other players](other-players.md#only-if-it-is-certain).
+
 **I see no overlay.**
 Press H, it is off at first. A region appears after you were in it once.
 

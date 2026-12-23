@@ -475,6 +475,12 @@ public final class RegionTracker {
 		return this.isNearDenied(x, y, z, now, settings) ? Rights.DENIED : rights;
 	}
 
+	/** Whether another player surely has no rights somewhere. Nothing is asked to find out. */
+	public boolean denies(int x, int y, int z, long now, PlayerIdentity other, Right right, Settings settings) {
+		RegionMap.Spot spot = this.map.at(x, y, z, settings.step, now, settings.maxAge);
+		return spot.confirmed() && !spot.refused() && !spot.incomplete() && this.map.denies(spot.regions(), other, right, true);
+	}
+
 	private boolean isNearDenied(int x, int y, int z, long now, Settings settings) {
 		DenySpot spot = this.denied;
 		return settings.mode != Mode.COMMAND && spot != null && now - spot.time < settings.denyTime
