@@ -21,6 +21,7 @@ import dev.rightshand.render.HandVisibility;
 import dev.rightshand.render.RegionShapes;
 import java.io.IOException;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
@@ -29,7 +30,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
-import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -130,8 +130,8 @@ public final class RightsHandClient implements ClientModInitializer {
 			RegionStore.finishSaving();
 		});
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(ClientCommands.literal(ID)
-				.then(ClientCommands.literal("pull").executes(command -> pull(command.getSource())))
-				.then(ClientCommands.literal("stop").executes(command -> stopPull(command.getSource())))));
+				.then(ClientCommands.literal("pull").executes(command -> pull(command.getSource()::sendFeedback, command.getSource()::sendError)))
+				.then(ClientCommands.literal("stop").executes(command -> stopPull(command.getSource()::sendError)))));
 		ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> !receive(message));
 		ClientSendMessageEvents.COMMAND.register(RightsHandClient::playerCommand);
 
@@ -151,6 +151,11 @@ public final class RightsHandClient implements ClientModInitializer {
 	/** Whether the player has rights where they stand, UNKNOWN outside of servers with WorldGuard. */
 	public static Rights rights() {
 		return rights;
+	}
+
+	/** The most important region where the player stands, or null. */
+	static String regionName() {
+		return regionName;
 	}
 
 	public static RegionTracker tracker() {
@@ -177,7 +182,7 @@ public final class RightsHandClient implements ClientModInitializer {
 	}
 
 	/** Whether the mod looks for rights here. Hiding the hand in adventure mode does not depend on it. */
-	private static boolean isActive() {
+	static boolean isActive() {
 		return config.enabled && store != null && isAllowedHere() && store.isReady();
 	}
 
@@ -452,7 +457,7 @@ public final class RightsHandClient implements ClientModInitializer {
 	}
 
 	/** {@code /rightshand pull} */
-	private static int pull(FabricClientCommandSource source) {
+	private static int pull(Consumer<Component> feedback, Consumer<Component> error) {
 		String problem = server == null ? "no_server"
 				: !config.enabled ? "off"
 				: !isAllowedHere() ? "not_listed"
@@ -460,7 +465,7 @@ public final class RightsHandClient implements ClientModInitializer {
 				: PLUGIN.isActive() ? PluginMessage.canSend() ? null : "old_plugin"
 				: !commandListed ? "no_command" : null;
 		if (problem != null) {
-			source.sendError(Component.translatable("rightshand.pull." + problem));
+			error.accept(Component.translatable("rightshand.pull." + problem));
 			return 0;
 		}
 		if (PLUGIN.isActive()) {
@@ -470,15 +475,24 @@ public final class RightsHandClient implements ClientModInitializer {
 			return 1;
 		}
 		tracker.startPull();
-		source.sendFeedback(Component.translatable("rightshand.pull.start"));
+		feedback.accept(Component.translatable("rightshand.pull.start"));
 		return 1;
 	}
 
 	/** {@code /rightshand stop} */
-	private static int stopPull(FabricClientCommandSource source) {
+	private static int stopPull(Consumer<Component> error) {
 		if (tracker.stopPull()) return 1;
-		source.sendError(Component.translatable("rightshand.pull.nothing"));
+		error.accept(Component.translatable("rightshand.pull.nothing"));
 		return 0;
+	}
+
+	/** Starts or stops fetching all regions, like the two commands. */
+	static void togglePull(Minecraft minecraft) {
+		if (tracker.isPulling()) {
+			stopPull(minecraft.player::sendOverlayMessage);
+		} else {
+			pull(minecraft.player::sendOverlayMessage, minecraft.player::sendOverlayMessage);
+		}
 	}
 
 	private static void showPull(LocalPlayer player) {
@@ -503,7 +517,7 @@ public final class RightsHandClient implements ClientModInitializer {
 		}
 	}
 
-	private static void toggle(Minecraft minecraft) {
+	static void toggle(Minecraft minecraft) {
 		config.enabled = !config.enabled;
 		config.save();
 		settingsChanged();
@@ -513,36 +527,43 @@ public final class RightsHandClient implements ClientModInitializer {
 		}
 	}
 
-	private static void toggleOverlay(Minecraft minecraft) {
+	static void toggleOverlay(Minecraft minecraft) {
 		if (minecraft.player != null && server != null && !isAllowedHere()) {
 			// Would switch something nobody can see here
 			minecraft.player.sendOverlayMessage(Component.translatable("rightshand.notice.server"));
 			return;
 		}
-		String name;
 		if (config.overlayColors == ModConfig.Colors.REGIONS) {
 			config.overlayRegions = !config.overlayRegions;
-			name = config.overlayRegions ? "on" : "off";
 		} else {
 			// Everything, only areas without rights, only own regions, nothing
 			int state = (config.overlay ? config.overlayOwn ? 0 : 1 : config.overlayOwn ? 2 : 3) + 1 & 3;
 			config.overlay = state < 2;
 			config.overlayOwn = state % 2 == 0;
-			name = config.overlay ? config.overlayOwn ? "all" : "denied" : config.overlayOwn ? "own" : "off";
 		}
 		config.save();
 		MapAreas.style(config);
-		notice(minecraft, "overlay_" + name);
+		notice(minecraft, "overlay_" + overlayState());
 	}
 
-	private static void toggleColors(Minecraft minecraft) {
+	/** What the overlay shows, as in the name of its translation. */
+	static String overlayState() {
+		if (config.overlayColors == ModConfig.Colors.REGIONS) return config.overlayRegions ? "on" : "off";
+		return config.overlay ? config.overlayOwn ? "all" : "denied" : config.overlayOwn ? "own" : "off";
+	}
+
+	static void toggleColors(Minecraft minecraft) {
 		config.overlayColors = config.overlayColors == ModConfig.Colors.RIGHTS ? ModConfig.Colors.REGIONS : ModConfig.Colors.RIGHTS;
 		config.save();
 		MapAreas.style(config);
-		notice(minecraft, "colors_" + config.overlayColors.name().toLowerCase(java.util.Locale.ROOT));
+		notice(minecraft, "colors_" + colorsState());
 	}
 
-	private static void toggleWaypoints(Minecraft minecraft) {
+	static String colorsState() {
+		return config.overlayColors.name().toLowerCase(java.util.Locale.ROOT);
+	}
+
+	static void toggleWaypoints(Minecraft minecraft) {
 		if (!MapMods.hasWaypoints()) {
 			notice(minecraft, "waypoints_missing");
 			return;
@@ -556,7 +577,7 @@ public final class RightsHandClient implements ClientModInitializer {
 		if (minecraft.player != null) minecraft.player.sendOverlayMessage(Component.translatable("rightshand.notice." + name));
 	}
 
-	private static void recheck(Minecraft minecraft) {
+	static void recheck(Minecraft minecraft) {
 		if (minecraft.player == null) return;
 		BlockPos position = minecraft.player.blockPosition();
 		tracker.recheck(position.getX(), position.getY(), position.getZ(), config.trackerSettings());

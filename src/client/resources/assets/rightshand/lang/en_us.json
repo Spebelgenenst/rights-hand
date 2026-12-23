@@ -149,6 +149,18 @@
 	"rightshand.pull.plugin_failed": "The server did not send all regions. Try again",
 	"rightshand.pull.no_command": "This server has no /rg command for you",
 
+	"rightshand.touchbar.description": "Rights where you stand, buttons for the overlay, and the progress of fetching all regions.",
+	"rightshand.touchbar.unknown": "Rights unknown",
+	"rightshand.touchbar.denied": "No rights",
+	"rightshand.touchbar.denied_in": "No rights: %s",
+	"rightshand.touchbar.allowed": "Rights",
+	"rightshand.touchbar.allowed_in": "Rights: %s",
+	"rightshand.touchbar.pull": "Fetch all regions",
+	"rightshand.touchbar.stop": "Stop",
+	"rightshand.touchbar.settings": "Settings",
+	"rightshand.touchbar.pull_title": "Fetching regions",
+	"rightshand.touchbar.pull_subtitle": "All regions of this world",
+
 	"rightshand.notice.server": "Rights Hand is off on this server",
 	"rightshand.notice.off": "Rights Hand is off",
 	"rightshand.notice.overlay_all": "Overlay: everything",

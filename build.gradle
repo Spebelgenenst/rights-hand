@@ -62,6 +62,10 @@ afterEvaluate {
 	}
 }
 
+// What the mod uses of MinecraftTouchBar, there is nothing to download yet
+sourceSets { touchbarApi { java.srcDirs = ['src/touchbar-api/java'] } }
+configurations.touchbarApiCompileOnly.extendsFrom configurations.minecraftClientOnlyNamedCompile
+
 fabricApi {
 	configureTests {
 		createSourceSet = true
@@ -87,6 +91,8 @@ dependencies {
 		gametestRuntimeOnly "maven.modrinth:xaeros-minimap:${target.minimap}"
 		gametestRuntimeOnly "maven.modrinth:xaeros-world-map:${target.worldmap}"
 	}
+	// Optional at runtime: buttons on the Touch Bar of a MacBook
+	clientCompileOnly sourceSets.touchbarApi.output
 	// -PwithSodium tests together with Sodium
 	if (project.hasProperty('withSodium')) gametestRuntimeOnly "maven.modrinth:sodium:${target.sodium}"
 

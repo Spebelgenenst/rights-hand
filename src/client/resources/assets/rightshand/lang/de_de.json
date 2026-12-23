@@ -149,6 +149,18 @@
 	"rightshand.pull.plugin_failed": "Der Server hat nicht alle Regionen geschickt. Versuch es noch einmal",
 	"rightshand.pull.no_command": "Dieser Server hat keinen /rg-Befehl für dich",
 
+	"rightshand.touchbar.description": "Rechte an deiner Position, Tasten für das Overlay und der Fortschritt beim Holen aller Regionen.",
+	"rightshand.touchbar.unknown": "Rechte unbekannt",
+	"rightshand.touchbar.denied": "Keine Rechte",
+	"rightshand.touchbar.denied_in": "Keine Rechte: %s",
+	"rightshand.touchbar.allowed": "Rechte",
+	"rightshand.touchbar.allowed_in": "Rechte: %s",
+	"rightshand.touchbar.pull": "Alle Regionen holen",
+	"rightshand.touchbar.stop": "Abbrechen",
+	"rightshand.touchbar.settings": "Einstellungen",
+	"rightshand.touchbar.pull_title": "Regionen werden geholt",
+	"rightshand.touchbar.pull_subtitle": "Alle Regionen dieser Welt",
+
 	"rightshand.notice.server": "Rights Hand ist auf diesem Server aus",
 	"rightshand.notice.off": "Rights Hand ist aus",
 	"rightshand.notice.overlay_all": "Overlay: alles",

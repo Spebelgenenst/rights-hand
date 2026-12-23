@@ -164,6 +164,25 @@ show the same regions as the overlay in the same colors, and the H key switches 
 are far away. Point at one on the world map to see its name. If regions lie on top of each other at different heights, the map
 shows the place with the most of them. Only explored parts of the map are colored.
 
+## Touch Bar
+
+On a MacBook with a Touch Bar, [MinecraftTouchBar](https://github.com/timi2506/MinecraftTouchBar) can show buttons of this
+mod. It needs a version with the "Mod Controls" tab. Open its settings, go to that tab and click `+ Menu: Rights Hand` for
+all of them, or add single ones:
+
+| | |
+|---|---|
+| Rights | Shows whether you have rights where you stand, and the name of the region |
+| Rights Hand | Turns the mod on and off |
+| Overlay, Overlay colors, Region names, Check rights again | The same as the keys, and shows what is on. Region names need Xaero's Minimap |
+| Fetch all regions | The same as `/rightshand pull`, tap again to stop |
+| Settings | Opens the settings |
+
+While all regions are fetched with commands, a ring on the right side of the Touch Bar shows how far it is. Tap it for a
+button that stops it.
+
+Both mods open their settings with **K** at first, so change one of the two in the controls menu.
+
 ## Optional server plugin
 
 Servers can install the small plugin [Rights Hand for servers](https://github.com/Spebelgenenst/rights-hand-plugin)
@@ -215,6 +234,9 @@ Needs Java 25.
 
 26.3 changed how the game draws, so 26.2 needs its own jar. What differs is in `src/client-26.2` and `src/client-26.3`,
 everything else in `src/client`. For 26.2 the build also translates the names of packages that only moved.
+
+`src/touchbar-api` has the part of the API of MinecraftTouchBar that this mod uses, written after its plugin guides, because
+there is no version of it to download yet. It is only for compiling and not in the jar.
 
 ### Test against a real server
 
