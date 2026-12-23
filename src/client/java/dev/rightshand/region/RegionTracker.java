@@ -1,5 +1,6 @@
 package dev.rightshand.region;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -26,14 +27,32 @@ public final class RegionTracker {
 	private static final int BURST = 5;
 	private static final long BURST_PAUSE = 250;
 	private static final long LATE_WARNING = 2_000;
+	/** How long to wait for an answer that is not needed anymore. */
+	private static final long LATE_ANSWER = 2_000;
 	private static final long CHANGE_TIME = 1_000;
+	/** The game allows one command per second in the long run. */
+	private static final long PULL_PAUSE = 1_200;
 	private static final int DENY_RADIUS = 6;
+	private static final long DENY_PAUSE = 60_000;
+	/** After this time without moving, known places are not checked again. */
+	private static final long IDLE = 60_000;
+	/** In blocks per second, faster than any way of walking. Then it is not worth asking what is there. */
+	private static final int PASSING_BY = 12;
+	private static final long SPEED_TIME = 1_000;
 	private static final Pattern REGION_CHANGE = Pattern.compile(
 			"(?:worldguard:)?(?:rg|region|regions) (?!i |i$|info|list|select|sel|s |s$|tp|teleport|wand|help)\\w+.*");
 	private static final Pattern OWN_INFO_COMMAND = Pattern.compile("(?:worldguard:)?(?:rg|region|regions) (?:i|info)");
 
-	/** @param id null when asking about the player's position */
-	private record Question(String id, int x, int y, int z, long sent, boolean silent) { }
+	/**
+	 * @param id   null when asking about the player's position or for the list
+	 * @param page of the list, otherwise 0
+	 */
+	private record Question(String id, int page, int x, int y, int z, long sent, boolean silent) { }
+
+	/** @param millis about how long it still takes */
+	public record PullProgress(PullState state, int done, int total, long millis) { }
+
+	public enum PullState { LISTING, LOOKING_UP, DONE, REFUSED, FAILED, STOPPED }
 
 	private record DenySpot(int x, int y, int z, long time) { }
 
@@ -46,8 +65,12 @@ public final class RegionTracker {
 	/** Probably the map of this world, only read until the server tells the name. */
 	private RegionMap guess;
 	private Question pending;
+	/** Sent just before entering this world. The answer can be about either world, so it is only hidden. */
+	private Question late;
 	/** The server moved the player since the pending question was sent. */
 	private boolean moved;
+	/** The region of the last question that got no answer in time. If it still comes, it is not about the next question. */
+	private String overdue;
 	/** Whether the last question was about a place and not about a region. */
 	private boolean askedHere;
 	private boolean noRegionsHere;
@@ -57,7 +80,19 @@ public final class RegionTracker {
 	private long rested;
 	private long lastSilentAnswer = Long.MIN_VALUE / 2;
 	private int failures;
+	/** Whether the first answer in this world still has to prove that what is remembered is right. */
+	private boolean unproven;
 	private boolean unsupported;
+	/** Fetches all regions if the player wants that, or null. */
+	private RegionPull pull;
+	private long nextPull;
+	/** Where the player was at the last tick. */
+	private int[] position;
+	private long lastMove;
+	/** Where the player was when the speed was last measured. */
+	private int[] measured;
+	private long measuredAt;
+	private boolean passingBy;
 
 	/**
 	 * @param sender sends a command, given without slash
@@ -75,20 +110,27 @@ public final class RegionTracker {
 
 	/** @param guess the stored map this world probably has, or null */
 	public void changeWorld(RegionMap guess) {
+		if (this.pull != null) this.pull.end(RegionPull.State.STOPPED);
 		this.guess = guess;
 		this.map = new RegionMap();
 		this.world = null;
+		if (this.pending != null && this.pending.silent) this.late = this.pending;
 		this.pending = null;
 		this.denied = null;
+		this.overdue = null;
 		this.failures = 0;
 		this.nextSend = 0;
+		this.unproven = true;
+		this.measured = null;
 		this.parser.reset();
 	}
 
 	/** The player joined a server. */
 	public void changeServer(RegionMap guess) {
 		this.changeWorld(guess);
+		this.late = null;
 		this.unsupported = false;
+		this.rested = 0;
 	}
 
 	/**
@@ -97,6 +139,7 @@ public final class RegionTracker {
 	 */
 	public void teleported() {
 		this.moved = true;
+		this.measured = null;
 	}
 
 	/** Asks the server about the current spot as soon as possible. The old answer counts until the new one is here. */
@@ -109,36 +152,146 @@ public final class RegionTracker {
 
 	/** Sends at most one command, and only if something about this spot is not known yet. */
 	public void tick(int x, int y, int z, long now, Settings settings) {
+		this.measure(x, y, z, now);
+		if (this.late != null) {
+			if (now - this.late.sent < LATE_ANSWER) return;
+			this.late = null;
+			this.parser.reset();
+		}
 		if (this.pending != null) {
 			if (now - this.pending.sent < TIMEOUT) return;
+			boolean pulled = this.isPulled(this.pending);
+			this.overdue = this.pending.id;
 			this.pending = null;
 			this.parser.reset();
+			if (pulled) {
+				this.pull.timedOut();
+				return;
+			}
 			this.failures++;
 			this.nextSend = now + Math.min(MAX_BACKOFF, settings.interval << Math.min(this.failures, 12));
 		}
+		if (this.isPulling() && now >= this.nextPull) {
+			this.nextPull = now + PULL_PAUSE;
+			this.sendPull(x, y, z, now);
+			return;
+		}
 		if (settings.mode == Mode.DENY_MESSAGES || this.unsupported || now < this.nextSend) return;
 
-		RegionMap.Spot spot = this.map.at(x, y, z, settings.step, now, settings.maxAge);
-		boolean askHere = !spot.confirmed() || spot.stale();
+		long maxAge = now - this.lastMove > IDLE ? RegionMap.ONLY_REQUESTED : settings.maxAge;
+		RegionMap.Spot spot = this.map.at(x, y, z, settings.step, now, maxAge);
+		boolean askHere = !this.passingBy && (!spot.confirmed() || spot.stale());
 		// Look up every region that was named, also after walking on. New places get their turn in between, they are gone otherwise.
 		String named = this.map.nextNamed();
 		if (named != null && (!askHere || this.askedHere)) {
 			this.ask(named, x, y, z, now, settings);
 		} else if (askHere) {
 			this.ask(null, x, y, z, now, settings);
-		} else if (!spot.refused()) {
-			String missing = this.map.missing(spot.regions(), now, settings.maxAge);
+		} else if (!spot.refused() && !this.passingBy) {
+			String missing = this.map.missing(spot.regions(), now, maxAge);
 			if (missing != null) this.ask(missing, x, y, z, now, settings);
 		}
 	}
 
+	/** Fetches every region of this world, which takes about a second for each. */
+	public void startPull() {
+		this.pull = new RegionPull();
+		this.unsupported = false;
+	}
+
+	/** @return whether there was something to stop */
+	public boolean stopPull() {
+		if (!this.isPulling()) return false;
+		this.pull.end(RegionPull.State.STOPPED);
+		return true;
+	}
+
+	public boolean isPulling() {
+		return this.pull != null && this.pull.isRunning();
+	}
+
+	/** How far it is. The end is only told once, afterwards this is null. */
+	public PullProgress pullProgress() {
+		RegionPull pull = this.pull;
+		if (pull == null) return null;
+		if (!pull.isRunning()) this.pull = null;
+		return new PullProgress(PullState.valueOf(pull.state().name()), pull.done(), pull.total(), pull.remaining() * PULL_PAUSE);
+	}
+
+	private void sendPull(int x, int y, int z, long now) {
+		String id = this.pull.next();
+		int page = id == null ? this.pull.page() : 0;
+		this.pending = new Question(id, page, x, y, z, now, true);
+		this.parser.reset();
+		this.sender.accept(id != null ? "rg i " + id : page == 1 ? "rg list" : "rg list " + page);
+	}
+
+	private boolean isPulled(Question question) {
+		return this.isPulling() && (question.page > 0 || question.id != null && question.id.equals(this.pull.next()));
+	}
+
+	/** @return whether the message belongs to the list */
+	private boolean acceptList(List<String> lines, String worldName, long now, Settings settings) {
+		RegionPull pull = this.pull;
+		if (pull == null) {
+			this.pending = null;
+			return false;
+		}
+		int page = pull.page();
+		if (pull.list(lines, this.map, now, settings.maxAge)) {
+			if (worldName != null) this.enterWorld(worldName);
+			if (pull.page() != page || pull.state() != RegionPull.State.LISTING) {
+				this.pending = null;
+				this.finishPull(now);
+			}
+			return true;
+		}
+		for (String line : lines) {
+			if (line.contains("Failed to fetch region list")) {
+				pull.end(RegionPull.State.FAILED);
+			} else if (this.parser.accept(line) instanceof InfoParser.Refused || this.parser.accept(line) instanceof InfoParser.UnknownCommand) {
+				pull.end(RegionPull.State.REFUSED);
+			} else {
+				continue;
+			}
+			this.pending = null;
+			return true;
+		}
+		return false;
+	}
+
+	private void finishPull(long now) {
+		if (this.pull.state() != RegionPull.State.DONE) return;
+		// Without this one the server only listed the regions of the player
+		if (this.pull.names().contains(Region.GLOBAL_ID) && this.map.knows(this.pull.names())) this.map.complete(this.pull.names(), now);
+	}
+
+	private void measure(int x, int y, int z, long now) {
+		int[] here = {x, y, z};
+		if (!Arrays.equals(here, this.position)) {
+			this.position = here;
+			this.lastMove = now;
+		}
+		if (this.measured == null) {
+			this.passingBy = false;
+		} else if (now - this.measuredAt < SPEED_TIME) {
+			return;
+		} else {
+			double distance = Math.hypot(x - this.measured[0], z - this.measured[2]);
+			this.passingBy = distance * 1000 > PASSING_BY * (double) (now - this.measuredAt);
+		}
+		this.measured = here;
+		this.measuredAt = now;
+	}
+
 	private void ask(String id, int x, int y, int z, long now, Settings settings) {
-		this.pending = new Question(id, x, y, z, now, true);
+		this.pending = new Question(id, 0, x, y, z, now, true);
 		this.askedHere = id == null;
 		this.moved = false;
 		this.noRegionsHere = false;
 		this.parser.reset();
-		this.rested = Math.max(this.rested, now) + settings.interval;
+		// Less if the pause was longer before
+		this.rested = Math.min(Math.max(this.rested, now), now + BURST * settings.interval) + settings.interval;
 		this.nextSend = Math.max(now + Math.min(BURST_PAUSE, settings.interval), this.rested - (BURST - 1) * settings.interval);
 		this.sender.accept(id == null ? "rg i" : "rg i " + id);
 	}
@@ -153,9 +306,9 @@ public final class RegionTracker {
 		}
 		if (!OWN_INFO_COMMAND.matcher(command.trim()).matches()) return;
 		if (this.pending != null) {
-			this.pending = new Question(this.pending.id, this.pending.x, this.pending.y, this.pending.z, this.pending.sent, false);
+			this.pending = new Question(this.pending.id, this.pending.page, this.pending.x, this.pending.y, this.pending.z, this.pending.sent, false);
 		} else {
-			this.pending = new Question(null, x, y, z, now, false);
+			this.pending = new Question(null, 0, x, y, z, now, false);
 			this.moved = false;
 			this.noRegionsHere = false;
 			this.parser.reset();
@@ -168,6 +321,8 @@ public final class RegionTracker {
 	 */
 	public boolean message(List<String> lines, String worldName, long now, Settings settings) {
 		boolean silent = this.pending != null && this.pending.silent;
+		if (this.late != null) return this.hideLate(lines, now);
+		if (this.pending != null && this.pending.page > 0) return this.acceptList(lines, worldName, now, settings);
 		boolean understood = false;
 		boolean worldKnown = false;
 
@@ -190,12 +345,39 @@ public final class RegionTracker {
 		return now - this.lastSilentAnswer < LATE_WARNING && lines.getFirst().contains("Warning! This region overlaps vanilla's spawn");
 	}
 
-	private void handle(InfoParser.Event event, long now, Settings settings) {
-		if (event instanceof InfoParser.Info(Region region)) this.map.put(region, now);
+	private boolean hideLate(List<String> lines, long now) {
+		if (this.late.page > 0 && new RegionPull().list(lines, new RegionMap(), now, 0)) {
+			this.late = null;
+			return true;
+		}
+		boolean understood = false;
+		for (String line : lines) {
+			InfoParser.Event event = this.parser.accept(line);
+			if (event == null) continue;
+			understood = true;
+			// These two are followed by more
+			if (event instanceof InfoParser.Ignored || event instanceof InfoParser.NoRegions || event instanceof InfoParser.Several) continue;
+			this.late = null;
+			this.parser.reset();
+			this.lastSilentAnswer = now;
+			break;
+		}
+		return understood;
+	}
 
+	private void handle(InfoParser.Event event, long now, Settings settings) {
 		Question question = this.pending;
+		boolean here = question != null && question.id == null;
+		if (event instanceof InfoParser.Info(Region region)) {
+			if (here && region.id().equalsIgnoreCase(this.overdue)) {
+				this.overdue = null;
+				this.map.put(region, now);
+				return;
+			}
+			if (here) this.prove(question, region.isGlobal() ? List.of() : List.of(region.id()));
+			this.map.put(region, now);
+		}
 		if (question == null) return;
-		boolean here = question.id == null;
 
 		switch (event) {
 			case InfoParser.Info(Region region) -> {
@@ -204,7 +386,7 @@ public final class RegionTracker {
 				} else if (!region.id().equalsIgnoreCase(question.id)) {
 					return;
 				}
-				this.done();
+				this.done(now);
 			}
 			case InfoParser.NoRegions() -> {
 				if (here) {
@@ -213,9 +395,10 @@ public final class RegionTracker {
 				}
 			}
 			case InfoParser.Several(List<String> ids, int hidden) -> {
+				if (here && hidden == 0) this.prove(question, ids);
 				if (here) this.confirm(question, ids, hidden, false, now, settings);
 			}
-			case InfoParser.SeveralEnd() -> this.done();
+			case InfoParser.SeveralEnd() -> this.done(now);
 			case InfoParser.Refused() -> {
 				if (!here) {
 					this.map.markUnavailable(question.id);
@@ -224,21 +407,28 @@ public final class RegionTracker {
 				} else {
 					this.confirm(question, List.of(), 0, true, now, settings);
 				}
-				this.done();
+				this.done(now);
 			}
 			case InfoParser.NotFound() -> {
 				if (!here) {
 					this.map.removeEverywhere(question.id);
 					if (this.map.isNeeded(question.id)) this.map.markUnavailable(question.id);
 				}
-				this.done();
+				this.done(now);
 			}
 			case InfoParser.UnknownCommand() -> {
 				if (question.silent) this.unsupported = true;
-				this.done();
+				this.done(now);
 			}
 			case InfoParser.Ignored() -> { }
 		}
+	}
+
+	/** If the first answer in this world is not what is remembered, everything is checked again. */
+	private void prove(Question question, List<String> ids) {
+		if (!this.unproven || this.moved) return;
+		this.unproven = false;
+		if (!this.map.agrees(question.x, question.y, question.z, ids)) this.map.expireAll();
 	}
 
 	private void confirm(Question question, List<String> ids, int hidden, boolean refused, long now, Settings settings) {
@@ -246,7 +436,11 @@ public final class RegionTracker {
 		this.map.confirm(question.x, question.y, question.z, settings.step, ids, hidden, refused, now);
 	}
 
-	private void done() {
+	private void done(long now) {
+		if (this.isPulled(this.pending)) {
+			this.pull.answered(this.pending.id);
+			this.finishPull(now);
+		}
 		this.pending = null;
 		this.failures = 0;
 	}
@@ -260,11 +454,11 @@ public final class RegionTracker {
 		this.map = stored;
 	}
 
-	/** The server refused an action of the player. */
-	public void denied(int x, int y, int z, long now, Settings settings) {
+	/** The server refused an action of the player. @param expected whether missing rights were known already */
+	public void denied(int x, int y, int z, boolean expected, long now, Settings settings) {
 		if (settings.mode == Mode.COMMAND) return;
 		// Something may have changed since we asked, but do not ask again on every click
-		if (this.denied == null || now - this.denied.time > 10_000) this.map.forget(x, y, z, settings.step);
+		if (!expected && (this.denied == null || now - this.denied.time > DENY_PAUSE)) this.map.forget(x, y, z, settings.step);
 		this.denied = new DenySpot(x, y, z, now);
 	}
 

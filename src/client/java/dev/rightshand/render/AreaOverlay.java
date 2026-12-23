@@ -33,8 +33,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * Tints the ground without rights and the player's own regions, and draws lines at their borders. The shapes are
- * kept per chunk section and only built again when blocks or regions change.
+ * Tints the ground without rights and the player's own regions, or every region in its own color, and draws lines at
+ * their borders. The shapes are kept per chunk section and only built again when blocks or regions change.
  *
  * <p>The game's thread finds out what is needed and copies the blocks, a little in each tick. Another thread turns the
  * copies into shapes, and {@link FaceStore} keeps their faces on the graphics card.
@@ -44,6 +44,8 @@ public final class AreaOverlay {
 	private static final long BUDGET_NANOS = 2_000_000;
 	/** So many shapes can wait for the other thread. More would only be outdated when their turn comes. */
 	private static final int MAX_WAITING = 64;
+	/** In chunks. */
+	private static final int ALWAYS_VISIBLE = 2;
 	/** Caves are only looked at this close, in chunks. Further away only the surface counts. */
 	private static final int CAVE_RADIUS = 4;
 	/** The same while the player is outside. */
@@ -59,9 +61,9 @@ public final class AreaOverlay {
 			((RenderTypeAccessor) (Object) RenderTypes.debugFilledBox()).rightshand$state());
 
 	/** Everything the shapes depend on, apart from the blocks. */
-	private record Source(ClientLevel level, RegionMap map, int version, PlayerIdentity player, Right right, int step, int merge) {
+	private record Source(ClientLevel level, RegionMap map, int version, PlayerIdentity player, Right right, int step, int merge, int colored, boolean global) {
 		private boolean differsOnlyInVersion(Source other) {
-			return this.equals(new Source(other.level, other.map, this.version, other.player, other.right, other.step, other.merge));
+			return this.equals(new Source(other.level, other.map, this.version, other.player, other.right, other.step, other.merge, other.colored, other.global));
 		}
 	}
 
@@ -162,7 +164,7 @@ public final class AreaOverlay {
 			restart();
 		}
 		Source newSource = new Source(level, map, map.areaVersion(), identity, config.right, config.blocksBetweenChecks,
-				distance == 0 ? FULL_MERGE : FADING_MERGE);
+				distance == 0 ? FULL_MERGE : FADING_MERGE, config.coloredKinds(), config.showsGlobal());
 		if (!newSource.equals(source)) {
 			source = newSource;
 			restart();
@@ -213,7 +215,7 @@ public final class AreaOverlay {
 	private static boolean buildColumn(Column column, long end) {
 		int x = center.getX() + column.x;
 		int z = center.getZ() + column.z;
-		if (!level.hasChunk(x, z)) return true;
+		if (!isVisible(x, z)) return true;
 		LevelChunk chunk = level.getChunk(x, z);
 
 		int lowest = center.getY() - CAVE_RADIUS;
@@ -256,7 +258,7 @@ public final class AreaOverlay {
 		}
 		// Cliffs at the edge go down to the ground of the next chunk
 		for (Direction side : Direction.Plane.HORIZONTAL) {
-			if (!level.hasChunk(x + side.getStepX(), z + side.getStepZ())) continue;
+			if (!isLoaded(x + side.getStepX(), z + side.getStepZ())) continue;
 			LevelChunk neighbor = level.getChunk(x + side.getStepX(), z + side.getStepZ());
 			for (int i = 0; i < 16; i++) {
 				int blockX = side.getStepX() == 0 ? i : side.getStepX() > 0 ? 0 : 15;
@@ -290,7 +292,7 @@ public final class AreaOverlay {
 		int y = SectionPos.y(key);
 		int z = SectionPos.z(key);
 		BlockPos origin = new BlockPos(x << 4, y << 4, z << 4);
-		RightsGrid grid = new RightsGrid(source.map, source.player, source.right, source.step, origin.getX(), origin.getY(), origin.getZ());
+		RightsGrid grid = new RightsGrid(source.map, source.player, source.right, source.step, source.colored, source.global, origin.getX(), origin.getY(), origin.getZ());
 
 		Built built = SECTIONS.get(key);
 		boolean rough = isRough(built, grid, Math.max(Math.abs(x - center.getX()), Math.abs(z - center.getZ())));
@@ -374,6 +376,7 @@ public final class AreaOverlay {
 
 	/** @return whether it changed */
 	private static boolean setRadius(int newRadius) {
+		newRadius = Math.min(newRadius, Corner.MAX_DISTANCE);
 		if (radius == newRadius) return false;
 		radius = newRadius;
 		List<Column> all = new ArrayList<>();
@@ -408,14 +411,30 @@ public final class AreaOverlay {
 		for (int x = -1; x <= 1; x++) {
 			for (int z = -1; z <= 1; z++) {
 				if (Math.abs(x) + Math.abs(z) > 1) continue;
-				SURFACES.remove(SectionPos.asLong(chunkX + x, 0, chunkZ + z));
-				// Never exists, so the whole column is looked at
-				CHANGED.add(SectionPos.asLong(chunkX + x, level.getMinSectionY() - 1, chunkZ + z));
-				for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
-					long key = SectionPos.asLong(chunkX + x, y, chunkZ + z);
-					if (SECTIONS.containsKey(key)) CHANGED.add(key);
-				}
+				if (isVisible(chunkX + x, chunkZ + z)) changedColumn(chunkX + x, chunkZ + z);
 			}
+		}
+	}
+
+	/** The game does not draw chunks further away before all of their neighbors are there. Without waiting each would be built up to five times. */
+	private static boolean isVisible(int chunkX, int chunkZ) {
+		if (!isLoaded(chunkX, chunkZ)) return false;
+		return isClose(chunkX - center.getX(), chunkZ - center.getZ(), ALWAYS_VISIBLE) || isLoaded(chunkX - 1, chunkZ) && isLoaded(chunkX + 1, chunkZ)
+				&& isLoaded(chunkX, chunkZ - 1) && isLoaded(chunkX, chunkZ + 1);
+	}
+
+	/** {@link ClientLevel#hasChunk} always says yes. */
+	private static boolean isLoaded(int chunkX, int chunkZ) {
+		return level.getChunkSource().hasChunk(chunkX, chunkZ);
+	}
+
+	private static void changedColumn(int chunkX, int chunkZ) {
+		SURFACES.remove(SectionPos.asLong(chunkX, 0, chunkZ));
+		// Never exists, so the whole column is looked at
+		CHANGED.add(SectionPos.asLong(chunkX, level.getMinSectionY() - 1, chunkZ));
+		for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
+			long key = SectionPos.asLong(chunkX, y, chunkZ);
+			if (SECTIONS.containsKey(key)) CHANGED.add(key);
 		}
 	}
 
@@ -433,7 +452,17 @@ public final class AreaOverlay {
 		return level != null && next == columns.size() && CHANGED.isEmpty() && waiting == 0;
 	}
 
+	/** For small tasks that take too long for the game's thread. */
+	static void inBackground(Runnable task) {
+		BUILDER.execute(task);
+	}
+
 	public static void submit(PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState camera, ModConfig config) {
+		submitGround(poseStack, collector, camera, config);
+		GridOverlay.submit(poseStack, collector, camera, config);
+	}
+
+	private static void submitGround(PoseStack poseStack, SubmitNodeCollector collector, CameraRenderState camera, ModConfig config) {
 		if (level == null || lost || SECTIONS.isEmpty()) return;
 		if (shapes == null) {
 			shapes = new ArrayList<>();
@@ -454,25 +483,27 @@ public final class AreaOverlay {
 			if (!stored || mesh.lines().length > 0) visible.add(mesh);
 		}
 
-		boolean denied = config.overlay && config.overlayTint > 0;
-		boolean own = config.overlayOwn && config.overlayTint > 0;
+		int deniedTint = config.tint(AreaMesh.DENIED);
+		int ownTint = config.tint(AreaMesh.OWN);
 		if (stored) {
-			int kinds = (denied ? AreaMesh.DENIED : 0) | (own ? AreaMesh.OWN : 0);
+			int kinds = (deniedTint > 0 ? AreaMesh.DENIED : 0) | (ownTint > 0 ? AreaMesh.OWN : 0);
 			if (kinds != 0) {
 				FaceStore.submit(poseStack, collector, camera.pos, view.layer(), camera.fogData, config.overlayRange,
-						config.overlayColor, config.ownColor, config.overlayTint / 100F, kinds);
+						config.overlayColor, config.ownColor, deniedTint, ownTint, kinds);
 			}
 		} else {
 			// Where both apply, missing rights are the more important information
-			if (denied) view.submitFaces(poseStack, collector, TINT, visible, color(config.overlayTint, config.overlayColor), AreaMesh.DENIED, 0);
-			if (own) view.submitFaces(poseStack, collector, TINT, visible, color(config.overlayTint, config.ownColor), AreaMesh.OWN, denied ? AreaMesh.DENIED : 0);
+			if (deniedTint > 0) view.submitFaces(poseStack, collector, TINT, visible, color(deniedTint, config.overlayColor), AreaMesh.DENIED, 0);
+			if (ownTint > 0) view.submitFaces(poseStack, collector, TINT, visible, color(ownTint, config.ownColor), AreaMesh.OWN, deniedTint > 0 ? AreaMesh.DENIED : 0);
 		}
 		if (visible.isEmpty()) return;
-		if (config.overlay && config.overlayLine > 0) view.submitLines(poseStack, collector, visible, color(config.overlayLine, config.overlayColor), AreaMesh.DENIED);
-		if (config.overlayOwn && config.overlayLine > 0) view.submitLines(poseStack, collector, visible, color(config.overlayLine, config.ownColor), AreaMesh.OWN);
+		int deniedLine = config.line(AreaMesh.DENIED);
+		int ownLine = config.line(AreaMesh.OWN);
+		if (deniedLine > 0) view.submitLines(poseStack, collector, visible, color(deniedLine, config.overlayColor), AreaMesh.DENIED);
+		if (ownLine > 0) view.submitLines(poseStack, collector, visible, color(ownLine, config.ownColor), AreaMesh.OWN);
 	}
 
-	private static int color(int percent, int color) {
+	static int color(int percent, int color) {
 		return ARGB.color(Math.max(percent * 255 / 100, OverlayView.MIN_ALPHA), color);
 	}
 }

@@ -26,19 +26,39 @@ import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
 
 /**
- * Builds the render type for faces that stay on the graphics card. It is the one of the game for colored boxes, only
+ * Builds the render types of the overlay. The one for faces that stay on the graphics card is the one of the game for colored boxes, only
  * with an own vertex shader. Some classes this needs were moved in 26.4, so they are looked up by name.
  */
 final class TintPipeline {
 	static final String NAME = "rightshand_stored_tint";
+	private static final String GRID = "rightshand_grid";
+	private static final String HIDDEN_GRID = "rightshand_hidden_grid";
+
+	/** @param format how the corners are stored. @param hidden whether to draw what blocks hide instead of what they do not hide */
+	private record Look(String name, Object vertexShader, Object fragmentShader, Object format, boolean cull, boolean hidden) { }
 
 	private TintPipeline() { }
 
 	/** @param settings the numbers for the shader, asked once per frame */
 	static RenderType create(Supplier<Matrix4f> settings) throws ReflectiveOperationException {
-		Object plain = pipeline(null);
+		// Faces away from the player cost nothing
+		return create(NAME, new Look("tint", id("core/tint"), "core/position_color", format(), true, false), settings);
+	}
+
+	/** @param hidden whether to draw what blocks hide instead of what they do not hide */
+	static RenderType createGrid(Supplier<Matrix4f> settings, boolean hidden) throws ReflectiveOperationException {
+		Object format = com.mojang.blaze3d.vertex.DefaultVertexFormat.class.getField("ENTITY").get(null);
+		return create(hidden ? HIDDEN_GRID : GRID, new Look(hidden ? "hidden_grid" : "grid", id("core/grid"), id("core/grid"), format, false, hidden), settings);
+	}
+
+	static boolean isGrid(String name) {
+		return name.equals(GRID) || name.equals(HIDDEN_GRID);
+	}
+
+	private static RenderType create(String name, Look look, Supplier<Matrix4f> settings) throws ReflectiveOperationException {
+		Object plain = pipeline(look, null);
 		Map<OitStage, Object> stages = new EnumMap<>(OitStage.class);
-		for (OitStage stage : OitStage.values()) stages.put(stage, pipeline(stage));
+		for (OitStage stage : OitStage.values()) stages.put(stage, pipeline(look, stage));
 
 		RenderSetup.RenderSetupBuilder builder;
 		Method builderMethod = method(RenderSetup.class, "builder", 1);
@@ -51,9 +71,9 @@ final class TintPipeline {
 					.newInstance(stages.get(OitStage.DEPTH_BOUNDS), stages.get(OitStage.TRANSMITTANCE), stages.get(OitStage.ACCUMULATE));
 			method(builder.getClass(), "setOitPipelines", 1).invoke(builder, set);
 		}
-		return RenderTypeAccessor.rightshand$create(NAME, builder
+		return RenderTypeAccessor.rightshand$create(name, builder
 				.setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
-				.setTextureTransform(new TextureTransform("rightshand_settings", settings))
+				.setTextureTransform(new TextureTransform(name + "_settings", settings))
 				.createRenderSetup());
 	}
 
@@ -63,7 +83,7 @@ final class TintPipeline {
 	}
 
 	/** @param stage the pass of "Improved Transparency", or null without it */
-	private static Object pipeline(OitStage stage) throws ReflectiveOperationException {
+	private static Object pipeline(Look look, OitStage stage) throws ReflectiveOperationException {
 		Class<?> pipelineClass = find("com.mojang.blaze3d.pipeline.RenderPipeline", "com.mojang.renderpearl.api.pipeline.RenderPipeline");
 		Class<?> snippetClass = Class.forName(pipelineClass.getName() + "$Snippet");
 		Object builder = method(pipelineClass, "builder", 1).invoke(null, Array.newInstance(snippetClass, 0));
@@ -73,20 +93,20 @@ final class TintPipeline {
 		withLayout.invoke(builder, BindGroupLayouts.GLOBALS);
 		withLayout.invoke(builder, BindGroupLayouts.PROJECTION);
 		withLayout.invoke(builder, BindGroupLayouts.DYNAMIC_TRANSFORMS);
-		type.getMethod("withVertexShader", Identifier.class).invoke(builder, id("core/tint"));
-		type.getMethod("withFragmentShader", String.class).invoke(builder, "core/position_color");
-		method(type, "withVertexBinding", 2).invoke(builder, 0, format());
+		type.getMethod("withVertexShader", look.vertexShader.getClass()).invoke(builder, look.vertexShader);
+		type.getMethod("withFragmentShader", look.fragmentShader.getClass()).invoke(builder, look.fragmentShader);
+		method(type, "withVertexBinding", 2).invoke(builder, 0, look.format);
 		type.getMethod("withPrimitiveTopology", PrimitiveTopology.class).invoke(builder, PrimitiveTopology.QUADS);
-		// Faces away from the player cost nothing
-		type.getMethod("withCull", boolean.class).invoke(builder, true);
+		type.getMethod("withCull", boolean.class).invoke(builder, look.cull);
 		if (stage == null) {
 			type.getMethod("withColorTargetState", ColorTargetState.class).invoke(builder, new ColorTargetState(BlendFunction.TRANSLUCENT));
-			type.getMethod("withDepthStencilState", DepthStencilState.class).invoke(builder, new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false));
 		} else {
 			Class<?> pipelines = find("net.minecraft.client.renderer.pipeline.RenderPipelines", "net.minecraft.client.renderer.RenderPipelines");
 			type.getMethod("withSnippet", snippetClass).invoke(builder, pipelines.getField("OIT_" + stage.name() + "_SNIPPET").get(null));
 		}
-		String name = stage == null ? "pipeline/tint" : "pipeline/tint_" + stage.name().toLowerCase(java.util.Locale.ROOT);
+		CompareOp depth = look.hidden ? CompareOp.LESS_THAN : CompareOp.GREATER_THAN_OR_EQUAL;
+		type.getMethod("withDepthStencilState", DepthStencilState.class).invoke(builder, new DepthStencilState(depth, false));
+		String name = "pipeline/" + look.name + (stage == null ? "" : "_" + stage.name().toLowerCase(java.util.Locale.ROOT));
 		type.getMethod("withLocation", Identifier.class).invoke(builder, id(name));
 		return type.getMethod("build").invoke(builder);
 	}

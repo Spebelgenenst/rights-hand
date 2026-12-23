@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.rightshand.region.Domain;
 import dev.rightshand.region.PlayerIdentity;
 import dev.rightshand.region.Region;
+import dev.rightshand.region.RegionColor;
 import dev.rightshand.region.RegionMap;
 import dev.rightshand.region.Right;
 import dev.rightshand.region.Rights;
@@ -128,6 +129,8 @@ class RightsGridTest {
 		this.map.confirm(12, 64, 4, STEP, List.of(), 0, false, 0);
 		assertEquals(null, this.map.nextNamed());
 		this.map.confirm(12, 64, 4, STEP, List.of("poly"), 0, false, 0);
+		assertEquals(null, this.map.nextNamed(), "once can be a mistake");
+		this.map.confirm(12, 64, 4, STEP, List.of("poly"), 0, false, 0);
 		assertTrue(this.grid(0, 64, 0).denied(8, 64, 4));
 		assertEquals("poly", this.map.nextNamed(), "looked up again");
 	}
@@ -183,5 +186,73 @@ class RightsGridTest {
 		int version = this.map.areaVersion();
 		this.map.confirm(4, 64, 4, STEP, List.of(), 0, false, 0);
 		assertEquals(version, this.map.areaVersion(), "an ordinary answer changes no area");
+	}
+
+	/** Compares the colors of regions with looking at every region for every block. */
+	@Test
+	void ownColorForEachRegion() {
+		Random random = new Random(5);
+		for (int round = 0; round < 200; round++) {
+			RegionMap map = new RegionMap();
+			int count = 1 + random.nextInt(6);
+			for (int i = 0; i < count; i++) {
+				int x = random.nextInt(30) - 10;
+				int y = random.nextInt(30) - 10;
+				int z = random.nextInt(30) - 10;
+				map.put(new Region("r" + i, Region.Type.CUBOID, random.nextInt(2), List.of(), Map.of(), Domain.parse(random.nextBoolean() ? "Tester" : "Bob"),
+						Domain.EMPTY, x, y, z, x + random.nextInt(12), y + random.nextInt(12), z + random.nextInt(12)), 0);
+			}
+			int colored = 1 + random.nextInt(3);
+			RightsGrid grid = new RightsGrid(map, ME, Right.BUILD, STEP, colored, true, 0, 0, 0);
+			boolean any = false;
+			for (int x = -1; x <= 16; x++) {
+				for (int y = -1; y <= 16; y++) {
+					for (int z = -1; z <= 16; z++) {
+						Region best = best(map, colored, x, y, z, null);
+						String place = "round " + round + " at " + x + " " + y + " " + z;
+						assertEquals(best == null ? 0 : kind(best), grid.kinds(x, y, z), place);
+						assertEquals(best == null ? 0 : RegionColor.of(best.id()), grid.color(x, y, z), place);
+						any |= best != null;
+						if (x == 16) continue;
+						Region ending = best(map, colored, x, y, z, new int[] {x + 1, y, z});
+						assertEquals(ending == null ? 0 : kind(ending), grid.borders(x, y, z, 1, 0, 0), place);
+						assertEquals(ending == null ? 0 : RegionColor.of(ending.id()), grid.borderColor(x, y, z, 1, 0, 0), place);
+					}
+				}
+			}
+			assertEquals(!any, grid.isEmpty());
+		}
+	}
+
+	private static int kind(Region region) {
+		return region.owners().contains(ME) ? RightsGrid.OWN : RightsGrid.OTHER;
+	}
+
+	/** @param outside a block the region must not reach, or null */
+	private static Region best(RegionMap map, int colored, int x, int y, int z, int[] outside) {
+		return map.regions().stream()
+				.filter(region -> region.boundsContain(x, y, z) && (kind(region) & colored) != 0)
+				.filter(region -> outside == null || !region.boundsContain(outside[0], outside[1], outside[2]))
+				.min(java.util.Comparator.comparingInt((Region region) -> -region.priority())
+						.thenComparingInt(region -> (region.maxX() - region.minX() + 1) * (region.maxY() - region.minY() + 1) * (region.maxZ() - region.minZ() + 1))
+						.thenComparing(Region::id)).orElse(null);
+	}
+
+	@Test
+	void landWithoutARegionCanBeLeftOut() {
+		this.map.put(new Region(Region.GLOBAL_ID, Region.Type.GLOBAL, 0, List.of(), Map.of("passthrough", new Region.StateFlag(false, Region.Group.ALL)), Domain.EMPTY, Domain.EMPTY, 0, 0, 0, 0, 0, 0), 0);
+		this.region("bobs", Region.Type.CUBOID, 0, "Bob", 4, 0, 4, 7, 255, 15);
+		this.region("mine", Region.Type.CUBOID, 0, "Tester", 8, 0, 4, 11, 255, 15);
+		RightsGrid with = this.grid(0, 64, 0);
+		RightsGrid without = new RightsGrid(this.map, ME, Right.BUILD, STEP, 0, false, 0, 64, 0);
+		assertTrue(with.denied(1, 64, 8) && with.denied(5, 64, 8) && !with.denied(9, 64, 8));
+		assertFalse(with.border(4, 64, 8, -1, 0, 0), "red on both sides");
+		assertFalse(without.denied(1, 64, 8));
+		assertTrue(without.denied(5, 64, 8));
+		assertTrue(without.border(4, 64, 8, -1, 0, 0), "now this is where red ends");
+		assertTrue(without.own(9, 64, 8) && !without.denied(9, 64, 8));
+		assertFalse(with.sameAs(without));
+		assertTrue(new RightsGrid(this.map, ME, Right.BUILD, STEP, 0, false, 320, 64, 0).isEmpty());
+		assertFalse(this.grid(320, 64, 0).isEmpty());
 	}
 }

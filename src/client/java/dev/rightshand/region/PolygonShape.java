@@ -45,6 +45,12 @@ final class PolygonShape {
 		return new PolygonShape(new int[0], sides);
 	}
 
+	PolygonShape copy() {
+		PolygonShape copy = new PolygonShape(this.toArray(), this.sides);
+		copy.size = this.size;
+		return copy;
+	}
+
 	boolean contains(int x, int z) {
 		return this.sides != null ? isInside(this.sides, x, z) : contains(this.answers, this.size, x, z);
 	}
@@ -142,6 +148,11 @@ final class PolygonShape {
 	private int find(int x, int z) {
 		for (int i = 0; i < this.size; i += 3) if (this.answers[i] == x && this.answers[i + 1] == z) return i;
 		return -1;
+	}
+
+	/** Everything that decides how it looks. */
+	int[] numbers() {
+		return this.sides != null ? this.sides : this.toArray();
 	}
 
 	int[] toArray() {

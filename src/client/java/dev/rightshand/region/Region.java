@@ -1,5 +1,6 @@
 package dev.rightshand.region;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -13,6 +14,8 @@ import java.util.Map;
 public record Region(String id, Type type, int priority, List<String> parents, Map<String, StateFlag> flags,
 		Domain owners, Domain members, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
 	public static final String GLOBAL_ID = "__global__";
+	/** What the ids of regions start with if the server plugin did not tell their names. */
+	static final String NAMELESS = "#";
 
 	public enum Type { CUBOID, POLYGON, GLOBAL }
 
@@ -43,6 +46,19 @@ public record Region(String id, Type type, int priority, List<String> parents, M
 	public enum Association { OWNER, MEMBER, NON_MEMBER }
 
 	public record StateFlag(boolean allow, Group group) { }
+
+	/** Of two regions that WorldGuard treats the same, the smaller one says more about a place. */
+	static final Comparator<Region> IMPORTANT_FIRST = Comparator.comparingInt(Region::priority).reversed()
+			.thenComparing(Comparator.comparingInt((Region region) -> region.parents().size()).reversed())
+			.thenComparingDouble(Region::volume).thenComparing(Region::id);
+
+	private double volume() {
+		return (this.maxX - (double) this.minX + 1) * (this.maxY - (double) this.minY + 1) * (this.maxZ - (double) this.minZ + 1);
+	}
+
+	public boolean hasName() {
+		return !this.isGlobal() && !this.id.startsWith(NAMELESS);
+	}
 
 	public boolean isGlobal() {
 		return this.type == Type.GLOBAL;

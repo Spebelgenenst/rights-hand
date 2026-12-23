@@ -4,9 +4,12 @@ plugins {
 
 // Dependencies per supported Minecraft version
 def targets = [
-	'26.2'  : [fabricApi: '0.161.2+26.2', modmenu: '20.0.5', sodium: 'mc26.2-0.9.4-fabric'],
-	'26.3'  : [fabricApi: '0.170.0+26.3', modmenu: '21.0.3', sodium: 'mc26.3-0.9.4-fabric'],
-	'26.4.1': [fabricApi: '0.170.1+26.4.1', modmenu: '22.0.0-rc.3', sodium: 'mc26.4-0.9.4-fabric']
+	'26.2'  : [fabricApi: '0.161.2+26.2', modmenu: '20.0.5', sodium: 'mc26.2-0.9.4-fabric',
+		minimap: 'fabric-26.2-26.6.3', worldmap: 'fabric-26.2-1.47.3'],
+	'26.3'  : [fabricApi: '0.170.0+26.3', modmenu: '21.0.3', sodium: 'mc26.3-0.9.4-fabric',
+		minimap: 'fabric-26.3-26.6.3', worldmap: 'fabric-26.3-1.47.3'],
+	'26.4.1': [fabricApi: '0.170.1+26.4.1', modmenu: '22.0.0-rc.3', sodium: 'mc26.4-0.9.4-fabric',
+		minimap: 'fabric-26.4-26.6.4', worldmap: 'fabric-26.4-1.47.5']
 ]
 def target = targets[project.mc]
 if (target == null) throw new GradleException("Unsupported -Pmc=${project.mc}, choose one of ${targets.keySet()}")
@@ -52,6 +55,8 @@ afterEvaluate {
 		vmArg "-Drightshand.port=${project.findProperty('testPort') ?: 0}"
 		// nearby or visited, like in the config of the plugin
 		if (project.hasProperty('testPlugin')) vmArg "-Drightshand.plugin=${project.testPlugin}"
+		// Path of the config.yml of the plugin, to test switching the mod off
+		if (project.hasProperty('testPluginConfig')) vmArg "-Drightshand.config=${project.testPluginConfig}"
 		if (project.hasProperty('simpleOverlay')) vmArg '-Drightshand.simpleOverlay=true'
 		vmArg "-Drightshand.pictures=${project.hasProperty('testPictures') ? project.testPictures ?: 'items,hands,extra,overlay' : ''}"
 	}
@@ -75,6 +80,13 @@ dependencies {
 	// Optional at runtime: adds the settings button to the Mod Menu list
 	clientCompileOnly "com.terraformersmc:modmenu:${target.modmenu}"
 	gametestImplementation("com.terraformersmc:modmenu:${target.modmenu}") { transitive = false }
+	// Optional at runtime: these show the regions too. -PwithMaps tests together with them
+	clientCompileOnly "maven.modrinth:xaeros-minimap:${target.minimap}"
+	clientCompileOnly "maven.modrinth:xaeros-world-map:${target.worldmap}"
+	if (project.hasProperty('withMaps')) {
+		gametestRuntimeOnly "maven.modrinth:xaeros-minimap:${target.minimap}"
+		gametestRuntimeOnly "maven.modrinth:xaeros-world-map:${target.worldmap}"
+	}
 	// -PwithSodium tests together with Sodium
 	if (project.hasProperty('withSodium')) gametestRuntimeOnly "maven.modrinth:sodium:${target.sodium}"
 
@@ -107,8 +119,9 @@ processClientResources {
 	// The shaders of the game use their own word for including others until 26.2, and find inputs by name
 	def oldShaders = old
 	inputs.property 'oldShaders', oldShaders
-	filesMatching('**/*.vsh') {
-		if (oldShaders) filter { it.startsWith('#extension') ? '' : it.replace('#include', '#moj_import').replaceFirst(/^layout\(location = 0\) /, '') }
+	filesMatching(['**/*.vsh', '**/*.fsh']) {
+		// They also know nothing about "Improved Transparency" in the way newer versions do it
+		if (oldShaders) filter { it.startsWith('#extension') || it.contains('oit.glsl') ? '' : it.replace('#include', '#moj_import').replaceFirst(/^layout\(location = \d+\) /, '') }
 	}
 }
 

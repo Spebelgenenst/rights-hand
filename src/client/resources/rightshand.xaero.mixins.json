@@ -1,0 +1,14 @@
+{
+	"required": false,
+	"package": "dev.rightshand.mixin.xaero",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"MinimapRegistryMixin",
+		"WaypointWorldRendererMixin",
+		"WorldMapRegistryMixin",
+		"WorldMapWaypointsMixin"
+	],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}

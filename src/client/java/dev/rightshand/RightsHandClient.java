@@ -4,14 +4,21 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.rightshand.config.ConfigScreen;
 import dev.rightshand.config.ModConfig;
 import dev.rightshand.config.RegionStore;
+import dev.rightshand.config.ServerList;
+import dev.rightshand.map.MapAreas;
+import dev.rightshand.map.MapMods;
 import dev.rightshand.region.PlayerIdentity;
 import dev.rightshand.region.RegionMap;
 import dev.rightshand.region.RegionTracker;
+import dev.rightshand.region.Right;
 import dev.rightshand.region.Rights;
+import dev.rightshand.region.SeenRegions;
 import dev.rightshand.region.ServerRegions;
+import dev.rightshand.region.TopView;
 import dev.rightshand.render.AreaOverlay;
 import dev.rightshand.render.GhostArmLayer;
 import dev.rightshand.render.HandVisibility;
+import dev.rightshand.render.RegionShapes;
 import java.io.IOException;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -20,6 +27,9 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -37,6 +47,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.border.WorldBorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -66,12 +77,22 @@ public final class RightsHandClient implements ClientModInitializer {
 	/** When the plugin last knew the place of the player. */
 	private static long pluginKnew;
 	private static long joined;
+	/** Whether the player waits for the plugin to send all regions. */
+	private static boolean pluginPulls;
 	private static RegionStore store;
 	private static ClientLevel level;
 	private static PlayerIdentity identity;
+	/** The address of the server, or null. */
+	private static String server;
+	/** Whether the server list in the settings lets the mod work here. */
+	private static boolean serverAllowed;
+	/** Whether the other dimensions are on the maps already. */
+	private static boolean mapsPrepared;
 	/** Whether the server offers {@code /rg} to this player. */
 	private static boolean commandListed;
 	private static Rights rights = Rights.UNKNOWN;
+	/** The most important region at the player, or null. */
+	private static String regionName;
 
 	private static BlockPos lastPosition;
 	private static int lastVersion;
@@ -86,15 +107,20 @@ public final class RightsHandClient implements ClientModInitializer {
 		KeyMapping settingsKey = key("settings", InputConstants.KEY_K, category);
 		KeyMapping toggleKey = key("toggle", InputConstants.UNKNOWN.getValue(), category);
 		KeyMapping overlayKey = key("overlay", InputConstants.KEY_H, category);
+		KeyMapping colorsKey = key("colors", InputConstants.UNKNOWN.getValue(), category);
+		KeyMapping waypointsKey = key("waypoints", InputConstants.UNKNOWN.getValue(), category);
 		KeyMapping recheckKey = key("recheck", InputConstants.UNKNOWN.getValue(), category);
 
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
 			while (settingsKey.consumeClick()) minecraft.gui.setScreen(new ConfigScreen(null));
 			while (toggleKey.consumeClick()) toggle(minecraft);
 			while (overlayKey.consumeClick()) toggleOverlay(minecraft);
+			while (colorsKey.consumeClick()) toggleColors(minecraft);
+			while (waypointsKey.consumeClick()) toggleWaypoints(minecraft);
 			while (recheckKey.consumeClick()) recheck(minecraft);
 			tick(minecraft);
 			tickOverlay(minecraft);
+			tickMaps(minecraft);
 		});
 		ClientChunkEvents.CHUNK_LOAD.register((chunkLevel, chunk) -> AreaOverlay.chunkLoaded(chunk.getPos().x(), chunk.getPos().z()));
 		PluginMessage.register(RightsHandClient::pluginMessage);
@@ -103,6 +129,9 @@ public final class RightsHandClient implements ClientModInitializer {
 			leave();
 			RegionStore.finishSaving();
 		});
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(ClientCommands.literal(ID)
+				.then(ClientCommands.literal("pull").executes(command -> pull(command.getSource())))
+				.then(ClientCommands.literal("stop").executes(command -> stopPull(command.getSource())))));
 		ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> !receive(message));
 		ClientSendMessageEvents.COMMAND.register(RightsHandClient::playerCommand);
 
@@ -128,9 +157,9 @@ public final class RightsHandClient implements ClientModInitializer {
 		return tracker;
 	}
 
-	/** Back to the default settings. */
-	public static void resetConfig() {
-		config = new ModConfig();
+	/** Leaving the settings screen saves them. */
+	public static void replaceConfig(ModConfig settings) {
+		config = settings;
 	}
 
 	/** Whether the server has the plugin that tells everything by itself. */
@@ -142,7 +171,28 @@ public final class RightsHandClient implements ClientModInitializer {
 		return PLUGIN;
 	}
 
+	/** The address of the server the player is on, or null. */
+	public static String server() {
+		return server;
+	}
+
+	/** Whether the mod looks for rights here. Hiding the hand in adventure mode does not depend on it. */
+	private static boolean isActive() {
+		return config.enabled && store != null && isAllowedHere() && store.isReady();
+	}
+
+	/** Neither the player's list of servers nor the server itself is against it. */
+	private static boolean isAllowedHere() {
+		return serverAllowed && !PLUGIN.isOff();
+	}
+
+	/** Whether the server plugin switched the mod off here. */
+	public static boolean isOffByServer() {
+		return PLUGIN.isOff();
+	}
+
 	public static void settingsChanged() {
+		serverAllowed = server != null && ServerList.allows(config.serverMode, config.servers, server);
 		identity = null;
 		lastPosition = null;
 	}
@@ -153,23 +203,27 @@ public final class RightsHandClient implements ClientModInitializer {
 
 	private static void join(Minecraft minecraft) {
 		if (store != null) leave();
-		ServerData server = minecraft.getCurrentServer();
-		store = server == null || minecraft.hasSingleplayerServer() ? null : new RegionStore(server.ip);
-		level = minecraft.level;
-		tracker.changeServer(guessWorld());
+		ServerData data = minecraft.getCurrentServer();
+		server = data == null || minecraft.hasSingleplayerServer() ? null : data.ip;
+		store = server == null ? null : new RegionStore(server);
+		// The first tick after the regions were read enters the world
+		level = null;
+		tracker.changeServer(null);
 		PLUGIN.reset();
+		pluginPulls = false;
 		joined = now();
 		settingsChanged();
 	}
 
-	private static void pluginMessage(byte[] message) {
+	private static void pluginMessage(byte[] message, boolean names) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.player == null || store == null) return;
 		try {
-			if (PLUGIN.accept(message, minecraft.player.getUUID().toString())) {
+			if (PLUGIN.accept(message, names, minecraft.player.getUUID().toString(), now())) {
 				// Can come before the next tick notices the new world
 				pluginLevel = minecraft.level;
 				pluginKnew = now();
+				PLUGIN.remember(store.ready().seen(pluginLevel.dimension().identifier().toString()));
 			}
 		} catch (IOException e) {
 			LOGGER.warn("Could not read what the server plugin sent, using commands instead", e);
@@ -184,15 +238,20 @@ public final class RightsHandClient implements ClientModInitializer {
 
 	/** After a teleport the plugin needs a moment. If it takes longer, the mod helps itself. */
 	private static boolean waitsForPlugin(long now) {
-		return PLUGIN.isActive() && now - pluginKnew < PLUGIN_TIMEOUT;
+		if (PLUGIN.isActive()) return now - pluginKnew < PLUGIN_TIMEOUT;
+		// Before its first message, which can also be that the mod is not welcome
+		return pluginLevel == null && !PLUGIN.isOff() && now - joined < PLUGIN_TIMEOUT && PluginMessage.canSend();
 	}
 
 	private static void leave() {
-		if (store != null) store.saveIfChanged();
+		PLUGIN.reset();
+		MapAreas.clear();
+		mapsPrepared = false;
+		if (store != null) store.saveIfChanged(now());
 		store = null;
+		server = null;
 		level = null;
 		commandListed = false;
-		PLUGIN.reset();
 		pluginLevel = null;
 		rights = Rights.UNKNOWN;
 		tracker.changeServer(null);
@@ -202,24 +261,22 @@ public final class RightsHandClient implements ClientModInitializer {
 		LocalPlayer player = minecraft.player;
 		// Not in the disconnect event: it can come from the network thread, and the game drops all queued tasks while leaving
 		if (player == null && store != null) leave();
-		if (player == null || store == null || !config.enabled) {
+		if (player == null || !isActive()) {
 			rights = Rights.UNKNOWN;
+			regionName = null;
 			return;
 		}
-		if (minecraft.level != level) {
-			level = minecraft.level;
-			tracker.changeWorld(guessWorld());
-			lastPosition = null;
-		}
-
+		noticeWorld(minecraft);
 		BlockPos position = player.blockPosition();
 		long now = now();
 		RegionTracker.Settings settings = config.trackerSettings();
 		boolean known = pluginKnows(position);
 		if (known) pluginKnew = now;
-		if (!known && player.isAlive() && commandListed && now - joined > PLUGIN_GREETING && !waitsForPlugin(now)) {
+		if (!known && player.isAlive() && (!player.isSpectator() || tracker.isPulling()) && commandListed && now - joined > PLUGIN_GREETING && !waitsForPlugin(now)) {
 			tracker.tick(position.getX(), position.getY(), position.getZ(), now, settings);
 		}
+
+		if (ticks % 20 == 0 || pluginPulls || !tracker.isPulling()) showPull(player);
 
 		// Nothing moved and nothing was learned: the answer is still the same. Once per second is for expiring deny messages.
 		int version = known ? PLUGIN.map().version() : tracker.map().version();
@@ -228,7 +285,15 @@ public final class RightsHandClient implements ClientModInitializer {
 			lastVersion = version;
 			update(player, position, now, settings);
 		}
-		if (++ticks % SAVE_INTERVAL == 0) store.saveIfChanged();
+		if (++ticks % SAVE_INTERVAL == 0) store.saveIfChanged(now());
+	}
+
+	/** Has to happen before any answer is read, otherwise it would count for the world before. */
+	private static void noticeWorld(Minecraft minecraft) {
+		if (minecraft.level == level) return;
+		level = minecraft.level;
+		tracker.changeWorld(guessWorld());
+		lastPosition = null;
 	}
 
 	private static PlayerIdentity identity(LocalPlayer player) {
@@ -240,43 +305,100 @@ public final class RightsHandClient implements ClientModInitializer {
 
 	private static void tickOverlay(Minecraft minecraft) {
 		LocalPlayer player = minecraft.player;
-		if (player == null || store == null || !config.enabled || !config.overlay && !config.overlayOwn || !config.overlayInAdventure && isAdventure()) {
+		boolean wait = waitsForPlugin(now());
+		boolean shown = player != null && isActive() && config.shownKinds() != 0
+				&& (!wait || pluginLevel == minecraft.level);
+		RegionMap areas = !shown ? null : wait ? PLUGIN.map() : tracker.areas();
+		if (shown && config.showsGround()) {
+			AreaOverlay.tick(minecraft.level, player.blockPosition(), areas, identity(player), config);
+		} else {
 			AreaOverlay.clear();
+		}
+		boolean names = config.waypoints && MapMods.hasWaypoints();
+		if (shown && (names || config.showsGrid())) {
+			RegionShapes.tick(player.blockPosition(), areas, identity(player), config);
+		} else {
+			RegionShapes.clear();
+		}
+		MapMods.showNames(names ? RegionShapes.labels(config) : List.of());
+	}
+
+	/** Once per second is enough for the maps. */
+	private static void tickMaps(Minecraft minecraft) {
+		LocalPlayer player = minecraft.player;
+		if (!MapMods.isInstalled() || ticks % 20 != 1 && isActive() && config.maps) return;
+		if (player == null || !isActive() || !config.maps) {
+			MapAreas.clear();
+			mapsPrepared = false;
 			return;
 		}
-		boolean wait = waitsForPlugin(now());
-		if (wait && pluginLevel != minecraft.level) {
-			AreaOverlay.clear();
+		if (now() - joined < PLUGIN_GREETING || minecraft.level != level || !PLUGIN.isActive() && waitsForPlugin(now())) return;
+		MapAreas.style(config);
+		String here = level.dimension().identifier().toString();
+		PlayerIdentity identity = identity(player);
+		Right right = config.right;
+		if (PLUGIN.isActive()) {
+			if (pluginLevel == level && PLUGIN.isReady()) {
+				MapAreas.show(here, PLUGIN, PLUGIN.seenVersion(), identity, config, () -> {
+					var regions = PLUGIN.everSeen();
+					boolean bypass = PLUGIN.bypass();
+					return () -> TopView.of(regions, bypass, identity, right);
+				});
+			}
 		} else {
-			RegionMap areas = wait ? PLUGIN.map() : tracker.areas();
-			AreaOverlay.tick(minecraft.level, player.blockPosition(), areas, identity(player), config);
+			RegionMap areas = tracker.areas();
+			MapAreas.show(here, areas, areas.areaVersion(), identity, config, () -> TopView.prepare(areas, identity, right));
+		}
+		if (mapsPrepared) return;
+		mapsPrepared = true;
+		for (String dimension : store.dimensions()) {
+			if (dimension.equals(here)) continue;
+			SeenRegions seen = store.seen(dimension);
+			RegionMap stored = store.guess(dimension);
+			if (!seen.all().isEmpty()) {
+				MapAreas.show(dimension, seen, seen.version(), identity, config, () -> {
+					var regions = seen.all();
+					return () -> TopView.of(regions, false, identity, right);
+				});
+			} else if (stored != null) {
+				MapAreas.show(dimension, stored, stored.areaVersion(), identity, config, () -> TopView.prepare(stored, identity, right));
+			}
 		}
 	}
 
 	private static void update(LocalPlayer player, BlockPos position, long now, RegionTracker.Settings settings) {
 		Rights before = rights;
-		if (pluginKnows(position)) {
+		boolean plugin = pluginKnows(position);
+		if (plugin) {
 			rights = PLUGIN.rights(position.getX(), position.getY(), position.getZ(), identity(player), config.right);
 		} else if (waitsForPlugin(now)) {
 			return;
 		} else {
 			rights = tracker.rights(position.getX(), position.getY(), position.getZ(), now, identity(player), config.right, settings);
 		}
-		if (config.showNotice && before != rights && rights != Rights.UNKNOWN && (before != Rights.UNKNOWN || rights == Rights.DENIED)) {
-			player.sendOverlayMessage(Component.translatable(rights == Rights.DENIED ? "rightshand.notice.denied" : "rightshand.notice.allowed"));
+		String nameBefore = regionName;
+		regionName = (plugin ? PLUGIN.map() : tracker.map()).name(position.getX(), position.getY(), position.getZ());
+		if (!config.showNotice || rights == Rights.UNKNOWN) return;
+		String key = rights == Rights.DENIED ? "rightshand.notice.denied" : "rightshand.notice.allowed";
+		boolean changed = before != rights && (before != Rights.UNKNOWN || rights == Rights.DENIED);
+		if (config.showNames && regionName != null) {
+			if (changed || !regionName.equals(nameBefore)) player.sendOverlayMessage(Component.translatable(key + "_in", regionName));
+		} else if (changed) {
+			player.sendOverlayMessage(Component.translatable(key));
 		}
 	}
 
 	/** @return true if the message is an answer to the mod and should not be shown */
 	private static boolean receive(Component message) {
 		LocalPlayer player = Minecraft.getInstance().player;
-		if (player == null || store == null || !config.enabled) return false;
+		if (player == null || !isActive()) return false;
+		noticeWorld(Minecraft.getInstance());
 
 		String text = message.getString();
 		RegionTracker.Settings settings = config.trackerSettings();
 		if (isDenyMessage(text)) {
 			BlockPos position = player.blockPosition();
-			tracker.denied(position.getX(), position.getY(), position.getZ(), now(), settings);
+			tracker.denied(position.getX(), position.getY(), position.getZ(), rights == Rights.DENIED, now(), settings);
 			lastPosition = null;
 			return false;
 		}
@@ -306,7 +428,7 @@ public final class RightsHandClient implements ClientModInitializer {
 
 	private static void playerCommand(String command) {
 		LocalPlayer player = Minecraft.getInstance().player;
-		if (player == null || store == null || !config.enabled) return;
+		if (player == null || !isActive()) return;
 		BlockPos position = player.blockPosition();
 		tracker.playerCommand(command, position.getX(), position.getY(), position.getZ(), now());
 	}
@@ -317,11 +439,68 @@ public final class RightsHandClient implements ClientModInitializer {
 	}
 
 	private static RegionMap storedWorld(String name) {
-		return store.world(name, level.dimension().identifier().toString());
+		// Servers behind the same address often use the same names, but hardly ever the same spawn and border
+		var spawn = level.getRespawnData();
+		WorldBorder border = level.getWorldBorder();
+		String looks = spawn.pos().toShortString() + "|" + Math.round(spawn.yaw()) + "|" + Math.round(border.getCenterX()) + "," + Math.round(border.getCenterZ())
+				+ "," + Math.round(border.getSize());
+		return store.world(name, level.dimension().identifier().toString(), looks, now());
 	}
 
 	private static RegionMap guessWorld() {
 		return store == null || level == null ? null : store.guess(level.dimension().identifier().toString());
+	}
+
+	/** {@code /rightshand pull} */
+	private static int pull(FabricClientCommandSource source) {
+		String problem = server == null ? "no_server"
+				: !config.enabled ? "off"
+				: !isAllowedHere() ? "not_listed"
+				: tracker.isPulling() || pluginPulls ? "running"
+				: PLUGIN.isActive() ? PluginMessage.canSend() ? null : "old_plugin"
+				: !commandListed ? "no_command" : null;
+		if (problem != null) {
+			source.sendError(Component.translatable("rightshand.pull." + problem));
+			return 0;
+		}
+		if (PLUGIN.isActive()) {
+			// Takes no longer than a moment, so there is nothing to say about stopping
+			pluginPulls = true;
+			PluginMessage.send(PLUGIN.startPull(now()));
+			return 1;
+		}
+		tracker.startPull();
+		source.sendFeedback(Component.translatable("rightshand.pull.start"));
+		return 1;
+	}
+
+	/** {@code /rightshand stop} */
+	private static int stopPull(FabricClientCommandSource source) {
+		if (tracker.stopPull()) return 1;
+		source.sendError(Component.translatable("rightshand.pull.nothing"));
+		return 0;
+	}
+
+	private static void showPull(LocalPlayer player) {
+		if (pluginPulls) {
+			ServerRegions.Pull pull = PLUGIN.pull(now());
+			pluginPulls = pull == ServerRegions.Pull.RUNNING;
+			switch (pull) {
+				case RUNNING, NONE -> { }
+				case DONE -> player.sendSystemMessage(Component.translatable("rightshand.pull.done",
+						store.seen(level.dimension().identifier().toString()).all().stream().filter(region -> !region.region().isGlobal()).count()));
+				case REFUSED -> player.sendSystemMessage(Component.translatable("rightshand.pull.refused_by_plugin"));
+				case FAILED -> player.sendSystemMessage(Component.translatable("rightshand.pull.plugin_failed"));
+			}
+		}
+		RegionTracker.PullProgress progress = tracker.pullProgress();
+		if (progress == null) return;
+		String key = "rightshand.pull." + progress.state().name().toLowerCase(java.util.Locale.ROOT);
+		switch (progress.state()) {
+			case LISTING -> player.sendOverlayMessage(Component.translatable(key));
+			case LOOKING_UP -> player.sendOverlayMessage(Component.translatable(key, progress.done(), progress.total(), (progress.millis() + 59_999) / 60_000));
+			default -> player.sendSystemMessage(Component.translatable(key, tracker.map().regions().size(), progress.done()));
+		}
 	}
 
 	private static void toggle(Minecraft minecraft) {
@@ -329,21 +508,52 @@ public final class RightsHandClient implements ClientModInitializer {
 		config.save();
 		settingsChanged();
 		if (minecraft.player != null) {
-			minecraft.player.sendOverlayMessage(Component.translatable(config.enabled ? "rightshand.notice.on" : "rightshand.notice.off"));
+			String notice = !config.enabled ? "off" : server != null && !isAllowedHere() ? "server" : "on";
+			minecraft.player.sendOverlayMessage(Component.translatable("rightshand.notice." + notice));
 		}
 	}
 
 	private static void toggleOverlay(Minecraft minecraft) {
-		// Everything, only areas without rights, only own regions, nothing
-		int state = (config.overlay ? config.overlayOwn ? 0 : 1 : config.overlayOwn ? 2 : 3) + 1 & 3;
-		config.overlay = state < 2;
-		config.overlayOwn = state % 2 == 0;
-		config.save();
-		if (minecraft.player != null) {
-			String name = config.overlay ? config.overlayOwn ? "all" : "denied" : config.overlayOwn ? "own" : "off";
-			boolean hidden = !name.equals("off") && !config.overlayInAdventure && isAdventure();
-			minecraft.player.sendOverlayMessage(Component.translatable("rightshand.notice.overlay_" + (hidden ? "hidden" : name)));
+		if (minecraft.player != null && server != null && !isAllowedHere()) {
+			// Would switch something nobody can see here
+			minecraft.player.sendOverlayMessage(Component.translatable("rightshand.notice.server"));
+			return;
 		}
+		String name;
+		if (config.overlayColors == ModConfig.Colors.REGIONS) {
+			config.overlayRegions = !config.overlayRegions;
+			name = config.overlayRegions ? "on" : "off";
+		} else {
+			// Everything, only areas without rights, only own regions, nothing
+			int state = (config.overlay ? config.overlayOwn ? 0 : 1 : config.overlayOwn ? 2 : 3) + 1 & 3;
+			config.overlay = state < 2;
+			config.overlayOwn = state % 2 == 0;
+			name = config.overlay ? config.overlayOwn ? "all" : "denied" : config.overlayOwn ? "own" : "off";
+		}
+		config.save();
+		MapAreas.style(config);
+		notice(minecraft, "overlay_" + name);
+	}
+
+	private static void toggleColors(Minecraft minecraft) {
+		config.overlayColors = config.overlayColors == ModConfig.Colors.RIGHTS ? ModConfig.Colors.REGIONS : ModConfig.Colors.RIGHTS;
+		config.save();
+		MapAreas.style(config);
+		notice(minecraft, "colors_" + config.overlayColors.name().toLowerCase(java.util.Locale.ROOT));
+	}
+
+	private static void toggleWaypoints(Minecraft minecraft) {
+		if (!MapMods.hasWaypoints()) {
+			notice(minecraft, "waypoints_missing");
+			return;
+		}
+		config.waypoints = !config.waypoints;
+		config.save();
+		notice(minecraft, config.waypoints ? "waypoints_on" : "waypoints_off");
+	}
+
+	private static void notice(Minecraft minecraft, String name) {
+		if (minecraft.player != null) minecraft.player.sendOverlayMessage(Component.translatable("rightshand.notice." + name));
 	}
 
 	private static void recheck(Minecraft minecraft) {

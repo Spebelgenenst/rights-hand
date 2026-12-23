@@ -12,7 +12,7 @@
 		"client": ["dev.rightshand.RightsHandClient"],
 		"modmenu": ["dev.rightshand.config.ModMenuEntry"]
 	},
-	"mixins": ["rightshand.mixins.json"],
+	"mixins": ["rightshand.mixins.json", "rightshand.xaero.mixins.json"],
 	"depends": {
 		"fabricloader": ">=0.19.5",
 		"minecraft": "${minecraft}",
@@ -20,6 +20,8 @@
 		"fabric-api": "*"
 	},
 	"suggests": {
-		"modmenu": "*"
+		"modmenu": "*",
+		"xaerominimap": "*",
+		"xaeroworldmap": "*"
 	}
 }

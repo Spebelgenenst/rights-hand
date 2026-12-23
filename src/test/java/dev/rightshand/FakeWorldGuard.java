@@ -38,9 +38,26 @@ final class FakeWorldGuard {
 	/** Put in front of everything but errors, like FastAsyncWorldEdit does. */
 	String prefix = "";
 
+	boolean mayList = true;
+	/** Whether the chat shows each line on its own. */
+	boolean splitLines;
+
+	private String list(int page) {
+		List<String> ids = List.copyOf(this.regions.keySet());
+		StringBuilder text = new StringBuilder("------- Regions -------\n");
+		for (int i = page * 8 - 8; i < Math.min(ids.size(), page * 8); i++) text.append(i + 1).append(". ").append(i % 3 == 1 ? "+ " : "").append(ids.get(i)).append(" [Info] [TP-Center]\n");
+		int pages = (ids.size() + 7) / 8;
+		return text + (pages == 1 ? "-----------------------" : "------- Page " + page + " of " + pages + " >>> -------");
+	}
+
 	/** @return one entry per chat message */
 	List<String> run(String command) {
 		this.commands.add(command);
+		if (command.startsWith("rg list")) {
+			if (!this.mayList) return List.of("You don't have permission.");
+			String text = this.list(command.equals("rg list") ? 1 : Integer.parseInt(command.substring(8)));
+			return this.splitLines ? text.lines().toList() : List.of(this.prefix + text);
+		}
 		if (command.startsWith("rg i ")) {
 			Box box = this.regions.get(command.substring(5));
 			return List.of(box == null ? "No region could be found with the name of '" + command.substring(5) + "'." : this.prefix + box.text());

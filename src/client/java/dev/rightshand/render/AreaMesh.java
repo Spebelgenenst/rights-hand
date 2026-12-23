@@ -21,8 +21,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * @param counts the number of faces and lines without rights, then of faces and lines of own regions
  */
 record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
-	static final int DENIED = 1;
-	static final int OWN = 2;
+	static final int DENIED = RightsGrid.OTHER;
+	static final int OWN = RightsGrid.OWN;
 
 	/** Where a face lies. Only two of the three are drawn at once: "Improved Transparency" mixes up several see-through layers. */
 	enum Layer {
@@ -40,8 +40,8 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 	private static final float HEIGHT = 0.05F;
 	/** The surface of still water inside of its block. */
 	private static final float STILL_WATER = 8 / 9F;
-	/** Keeps the line of an own region beside the line of its neighbor. */
-	private static final float OWN_LINE_INSET = 0.07F;
+	/** Keeps the lines of two regions next to each other apart. */
+	private static final float LINE_INSET = 0.07F;
 
 	private static final long[] NOTHING = {};
 	static final AreaMesh EMPTY = new AreaMesh(null, NOTHING, NOTHING, new int[4]);
@@ -82,12 +82,14 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 		private final int[] counts = new int[4];
 		private final BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
 		private final BlockPos.MutableBlockPos neighbor = new BlockPos.MutableBlockPos();
-		/** Whole faces of full blocks, by direction, depth, and the two other coordinates. See {@link #code}. */
-		private final byte[][] faces = new byte[6 * 16][];
+		/** Whole faces of full blocks, by direction, depth, and the two other coordinates. See {@link Corner#code}. */
+		private final short[][] faces = new short[6 * 16][];
 		/** The same for the surface of still water, by height. */
-		private final byte[][] water = new byte[16][];
+		private final short[][] water = new short[16][];
 		/** The kind of area at the current block. */
 		private int kind;
+		/** The color of its region, or 0. */
+		private int color;
 
 		private Builder(BlockSnapshot blocks, BlockPos origin, RightsGrid grid, int merge) {
 			this.blocks = blocks;
@@ -110,8 +112,7 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 						BlockState state = this.blocks.at(x, y, z);
 						if (state.isAir()) continue;
 						this.position.set(this.origin.getX() + x, this.origin.getY() + y, this.origin.getZ() + z);
-						this.kind = (this.grid.denied(this.position.getX(), this.position.getY(), this.position.getZ()) ? DENIED : 0)
-								| (this.grid.own(this.position.getX(), this.position.getY(), this.position.getZ()) ? OWN : 0);
+						this.look();
 						if (this.kind == 0) continue;
 						if (state.getBlock() instanceof HalfTransparentBlock) {
 							this.addTranslucentBlock(state, x, y, z);
@@ -129,6 +130,11 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 			this.mergeWater();
 		}
 
+		private void look() {
+			this.kind = this.grid.kinds(this.position.getX(), this.position.getY(), this.position.getZ());
+			this.color = this.kind == 0 ? 0 : this.grid.color(this.position.getX(), this.position.getY(), this.position.getZ());
+		}
+
 		private void mergeWater() {
 			for (int y = 0; y < 16; y++) {
 				if (this.water[y] != null) this.merge(Direction.UP, y, y + STILL_WATER - DEPTH, this.water[y], 1);
@@ -141,8 +147,8 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 				Layer layer = this.layer(direction);
 				int depth = pick(direction.getAxis(), x, y, z);
 				int index = direction.ordinal() * 16 + depth;
-				if (this.faces[index] == null) this.faces[index] = new byte[256];
-				this.faces[index][first(direction, x, y, z) * 16 + second(direction, x, y, z)] = code(this.kind, layer);
+				if (this.faces[index] == null) this.faces[index] = new short[256];
+				this.faces[index][first(direction, x, y, z) * 16 + second(direction, x, y, z)] = this.code(layer);
 				this.addBorders(direction, layer, x, y, z, x, y, z, x + 1, y + 1, z + 1);
 			}
 		}
@@ -157,7 +163,7 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 				float moveX = direction.getStepX() * HEIGHT;
 				float moveY = direction.getStepY() * HEIGHT;
 				float moveZ = direction.getStepZ() * HEIGHT;
-				this.addQuad(direction, code(this.kind, layer), x + moveX, y + moveY, z + moveZ, x + 1 + moveX, y + 1 + moveY, z + 1 + moveZ);
+				this.addQuad(direction, this.code(layer), x + moveX, y + moveY, z + moveZ, x + 1 + moveX, y + 1 + moveY, z + 1 + moveZ);
 				this.addBorders(direction, layer, x, y, z, x, y, z, x + 1, y + 1, z + 1);
 			}
 		}
@@ -189,10 +195,10 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 			if (!this.neighborState().getFluidState().isEmpty() || this.isCovered(Direction.UP)) return;
 			float surface = y + fluid.getHeight(this.blocks, this.position);
 			if (Math.abs(surface - y - STILL_WATER) < 0.001F) {
-				if (this.water[y] == null) this.water[y] = new byte[256];
-				this.water[y][x * 16 + z] = code(this.kind, Layer.SURFACE);
+				if (this.water[y] == null) this.water[y] = new short[256];
+				this.water[y][x * 16 + z] = this.code(Layer.SURFACE);
 			} else {
-				this.addQuad(Direction.UP, code(this.kind, Layer.SURFACE), x, y, z, x + 1, Math.max(surface - DEPTH, y + 0.05F), z + 1);
+				this.addQuad(Direction.UP, this.code(Layer.SURFACE), x, y, z, x + 1, Math.max(surface - DEPTH, y + 0.05F), z + 1);
 			}
 			this.addBorders(Direction.UP, Layer.SURFACE, x, y, z, x, y, z, x + 1, surface, z + 1);
 		}
@@ -213,13 +219,13 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 		}
 
 		private void addFace(Direction direction, Layer layer, int x, int y, int z, float x0, float y0, float z0, float x1, float y1, float z1) {
-			this.addQuad(direction, code(this.kind, layer), x0, y0, z0, x1, y1, z1);
+			this.addQuad(direction, this.code(layer), x0, y0, z0, x1, y1, z1);
 			this.addBorders(direction, layer, x, y, z, x0, y0, z0, x1, y1, z1);
 		}
 
 		/** The side of a box that faces the direction. */
-		private void addQuad(Direction direction, byte code, float x0, float y0, float z0, float x1, float y1, float z1) {
-			long rest = this.section | (long) code << 44;
+		private void addQuad(Direction direction, int code, float x0, float y0, float z0, float x1, float y1, float z1) {
+			long rest = this.section | Corner.code(code);
 			long a;
 			long b;
 			long c;
@@ -269,19 +275,21 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 					case EAST -> x1 >= x + 1;
 				};
 				if (!touches) continue;
-				if ((this.kind & DENIED) != 0 && this.grid.border(this.position.getX(), this.position.getY(), this.position.getZ(),
-						side.getStepX(), side.getStepY(), side.getStepZ())) {
-					this.addLine(DENIED, layer, face, side, 0, new float[] {x0, y0, z0}, new float[] {x1, y1, z1});
-				}
-				if ((this.kind & OWN) != 0 && this.grid.ownBorder(this.position.getX(), this.position.getY(), this.position.getZ(),
-						side.getStepX(), side.getStepY(), side.getStepZ())) {
-					this.addLine(OWN, layer, face, side, OWN_LINE_INSET, new float[] {x0, y0, z0}, new float[] {x1, y1, z1});
+				int borders = this.grid.borders(this.position.getX(), this.position.getY(), this.position.getZ(),
+						side.getStepX(), side.getStepY(), side.getStepZ());
+				if (borders == 0) continue;
+				int color = this.grid.borderColor(this.position.getX(), this.position.getY(), this.position.getZ(),
+						side.getStepX(), side.getStepY(), side.getStepZ());
+				for (int kind : new int[] {DENIED, OWN}) {
+					if ((borders & kind) == 0) continue;
+					float inset = kind == OWN || color != 0 ? LINE_INSET : 0;
+					this.addLine(Corner.code(kind, layer, color), face, side, inset, new float[] {x0, y0, z0}, new float[] {x1, y1, z1});
 				}
 			}
 		}
 
 		/** The edge between two sides of the box from low to high, moved into the face by the inset. */
-		private void addLine(int kind, Layer layer, Direction face, Direction side, float inset, float[] low, float[] high) {
+		private void addLine(int code, Direction face, Direction side, float inset, float[] low, float[] high) {
 			for (Direction direction : new Direction[] {face, side}) {
 				int axis = direction.getAxis().ordinal();
 				float move = direction == side ? inset : 0;
@@ -291,10 +299,10 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 					high[axis] = low[axis] += move;
 				}
 			}
-			long rest = this.section | Corner.kind(kind, layer);
+			long rest = this.section | Corner.code(code);
 			this.lines.add(Corner.position(low[0], low[1], low[2]) | rest);
 			this.lines.add(Corner.position(high[0], high[1], high[2]) | rest);
-			this.counts[kind == DENIED ? 1 : 3]++;
+			this.counts[(code & DENIED) != 0 ? 1 : 3]++;
 		}
 
 		/**
@@ -303,23 +311,23 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 		 * @param depth the lower end of the blocks along the axis of the direction, and top the higher one
 		 * @param size  how many blocks one entry stands for in each direction
 		 */
-		private void merge(Direction direction, float depth, float top, byte[] faces, int size) {
+		private void merge(Direction direction, float depth, float top, short[] faces, int size) {
 			int end = 16 / size;
 			int most = Math.max(this.merge / size, 1);
 			for (int a = 0; a < end; a++) {
 				for (int b = 0; b < end; b++) {
-					byte value = faces[a * 16 + b];
+					int value = faces[a * 16 + b];
 					if (value == 0) continue;
 					// Ranges that leave a gap cannot be joined
-					int rangeA = value >> 4 & 3;
-					int rangeB = value >> 6 & 3;
+					int rangeA = value >> RoughCells.RANGES & 3;
+					int rangeB = value >> RoughCells.RANGES + 2 & 3;
 					int width = 1;
 					while (width < (rangeB == 0 ? most : 1) && b + width < end && faces[a * 16 + b + width] == value) width++;
 					int height = 1;
 					while (height < (rangeA == 0 ? most : 1) && a + height < end && isRowFilled(faces, a + height, b, width, value)) height++;
-					for (int i = a; i < a + height; i++) Arrays.fill(faces, i * 16 + b, i * 16 + b + width, (byte) 0);
+					for (int i = a; i < a + height; i++) Arrays.fill(faces, i * 16 + b, i * 16 + b + width, (short) 0);
 
-					byte code = (byte) (value & 15);
+					int code = value & (1 << RoughCells.RANGES) - 1;
 					float a0 = a * size + (rangeA == RoughCells.HIGH ? 1 : 0);
 					float b0 = b * size + (rangeB == RoughCells.HIGH ? 1 : 0);
 					float a1 = (a + height) * size - (rangeA == RoughCells.LOW ? 1 : 0);
@@ -333,7 +341,7 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 			}
 		}
 
-		private static boolean isRowFilled(byte[] faces, int row, int start, int width, byte value) {
+		private static boolean isRowFilled(short[] faces, int row, int start, int width, int value) {
 			for (int i = start; i < start + width; i++) if (faces[row * 16 + i] != value) return false;
 			return true;
 		}
@@ -350,9 +358,8 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 			return direction.getAxis() == Direction.Axis.Z ? y : z;
 		}
 
-		/** Kind and layer in one number that is never 0, as in {@link Corner}. */
-		private static byte code(int kind, Layer layer) {
-			return (byte) (kind | layer.ordinal() << 2);
+		private short code(Layer layer) {
+			return (short) Corner.code(this.kind, layer, this.color);
 		}
 	}
 
@@ -373,6 +380,8 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 		private static final int LOW = 1;
 		private static final int HIGH = 2;
 		private static final int BOTH = LOW | HIGH;
+		/** Faces note them after the 9 bits of {@link Corner#code}. */
+		private static final int RANGES = 9;
 		/** The 8 x 8 x 8 cells of the section and one more on each side. */
 		private static final int SIZE = 10;
 
@@ -389,8 +398,8 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 			this.blocks = blocks;
 			this.origin = origin;
 			this.builder = builder;
-			builder.kind = (builder.grid.denied(origin.getX(), origin.getY(), origin.getZ()) ? DENIED : 0)
-					| (builder.grid.own(origin.getX(), origin.getY(), origin.getZ()) ? OWN : 0);
+			builder.position.set(origin);
+			builder.look();
 		}
 
 		private void run() {
@@ -402,9 +411,9 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 			this.look(0, 0, -2, 16, 16, 0);
 			this.look(0, 0, 16, 16, 16, 18);
 
-			byte code = Builder.code(this.builder.kind, Layer.DRY);
+			short code = this.builder.code(Layer.DRY);
 			for (Direction direction : DIRECTIONS) {
-				byte[][] faces = new byte[17][];
+				short[][] faces = new short[17][];
 				for (int x = 0; x < 8; x++) {
 					for (int y = 0; y < 8; y++) {
 						for (int z = 0; z < 8; z++) this.addFace(direction, code, x, y, z, faces);
@@ -417,7 +426,7 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 			this.addWater();
 		}
 
-		private void addFace(Direction direction, byte code, int x, int y, int z, byte[][] faces) {
+		private void addFace(Direction direction, short code, int x, int y, int z, short[][] faces) {
 			int box = this.solid[index(x, y, z)];
 			if (box == 0) return;
 			boolean positive = direction.getAxisDirection() == Direction.AxisDirection.POSITIVE;
@@ -449,9 +458,9 @@ record AreaMesh(AABB bounds, long[] faces, long[] lines, int[] counts) {
 
 			int cell = Builder.pick(direction.getAxis(), x, y, z);
 			int plane = cell * 2 + (positive ? atEdge ? 2 : 1 : atEdge ? 0 : 1);
-			if (faces[plane] == null) faces[plane] = new byte[256];
+			if (faces[plane] == null) faces[plane] = new short[256];
 			int index = Builder.pick(first, x, y, z) * 16 + Builder.pick(second, x, y, z);
-			faces[plane][index] = (byte) (code | (rangeA == BOTH ? 0 : rangeA) << 4 | (rangeB == BOTH ? 0 : rangeB) << 6);
+			faces[plane][index] = (short) (code | (rangeA == BOTH ? 0 : rangeA) << RANGES | (rangeB == BOTH ? 0 : rangeB) << RANGES + 2);
 		}
 
 		private static int range(int box, Direction.Axis axis) {
