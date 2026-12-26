@@ -17,4 +17,4 @@
 - [Server plugin](server-plugin.md): what the optional plugin changes
 - [Development](development.md): build, code and tests
 
-These pages describe version 1.7.0.
+These pages describe version 1.8.0.
