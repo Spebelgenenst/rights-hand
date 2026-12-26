@@ -10,7 +10,6 @@ public class TouchBarLiveActivity {
 	public static final class Builder {
 		private Builder() { }
 
-		/** Not in the guide, but in the source of version 1.0.0. The switch for each plugin in the settings goes by it. */
 		public Builder pluginId(String pluginId) {
 			throw new AssertionError();
 		}

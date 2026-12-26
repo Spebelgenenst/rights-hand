@@ -1,8 +1,8 @@
 # Touch Bar
 
 On a MacBook with a Touch Bar, [MinecraftTouchBar](https://github.com/timi2506/MinecraftTouchBar) can show buttons of this mod.
-It needs a version with the "Mod Controls" tab. Open its settings, go to that tab and click `+ Menu: Rights Hand` for all of
-them, or add single ones.
+Open its settings with `/touchbar`, choose "Rights Hand" in the sidebar and click `+ Menu: Rights Hand` for all of them, or add
+single ones.
 
 | Button | |
 |---|---|

@@ -31,7 +31,7 @@ tests do not run on GitHub.
 |---|---|
 | `src/client` | Everything that is the same |
 | `src/client-26.2`, `src/client-26.3` | What differs: a few mixins, `TintPipeline` and `FadingCollector` |
-| `src/touchbar-api` | The part of the API of MinecraftTouchBar that the mod uses, written after its plugin guides, because there is no version of it to download yet. Only for compiling, not in the jar |
+| `src/touchbar-api` | The part of the API of MinecraftTouchBar 1.0.0 that the mod uses. Only for compiling, not in the jar |
 
 For 26.2 the build also translates the names of packages that only moved, and adapts the shaders. A new Minecraft version needs
 an entry in `targets` in `build.gradle`, and the range in `processClientResources`.

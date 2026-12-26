@@ -31,7 +31,6 @@ public final class TouchBarPlugin implements MinecraftTouchBarPlugin {
 	private static final String PULL = PREFIX + "pull";
 	private static final int STOP_COLOR = 0xFFFF5555;
 
-	private static boolean initialized;
 	private static boolean failed;
 	/** The percentage on the Touch Bar, or -1 while nothing is fetched. */
 	private static int shownPercent = -1;
@@ -62,18 +61,11 @@ public final class TouchBarPlugin implements MinecraftTouchBarPlugin {
 	}
 
 	@Override
-	public void onInitialize() {
-		if (initialized) return;
-		initialized = true;
+	public void onInitializeTouchBar(TouchBarAPI api) {
 		attempt(() -> {
 			registerControls();
 			ClientTickEvents.END_CLIENT_TICK.register(minecraft -> attempt(() -> showPull(minecraft)));
 		});
-	}
-
-	/** Version 1.0.0 of MinecraftTouchBar calls this one instead. */
-	public void onInitializeTouchBar(TouchBarAPI api) {
-		this.onInitialize();
 	}
 
 	private static void registerControls() {
@@ -124,7 +116,7 @@ public final class TouchBarPlugin implements MinecraftTouchBarPlugin {
 		minecraft.execute(() -> {
 			// The settings screen would go on showing the old values
 			if (minecraft.player != null && !(minecraft.gui.screen() instanceof ConfigScreen)) action.accept(minecraft);
-			attempt(() -> TouchBarAPI.refreshControl(RightsHandClient.ID, PREFIX + name));
+			attempt(() -> TouchBarAPI.refreshControl(PREFIX + name));
 		});
 	}
 
@@ -181,12 +173,13 @@ public final class TouchBarPlugin implements MinecraftTouchBarPlugin {
 					.startMinimized(true)
 					.progressStyle(LiveActivityProgressStyle.RING)
 					.durationMs(0)
-					.addButton(LiveActivityButton.builder(text("rightshand.touchbar.stop"), () -> minecraft.execute(() -> RightsHandClient.tracker().stopPull()))
-							.color(STOP_COLOR).dismissOnClick(true).build())
+					.addButton(LiveActivityButton.builder("stop", text("rightshand.touchbar.stop"))
+							.onClick(() -> minecraft.execute(() -> RightsHandClient.tracker().stopPull()))
+							.backgroundColor(STOP_COLOR).closeOnClick(true).build())
 					.build());
 		}
 		shownPercent = percent;
-		TouchBarAPI.updateLiveActivityProgress(PULL, percent / 100F, percent + "%");
+		TouchBarAPI.updateLiveActivityProgress(PULL, percent / 100F, percent + "%", null);
 	}
 
 	/** Nothing may break when a version of MinecraftTouchBar looks different inside. */

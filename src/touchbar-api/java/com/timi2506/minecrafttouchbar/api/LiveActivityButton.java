@@ -3,18 +3,22 @@ package com.timi2506.minecrafttouchbar.api;
 public class LiveActivityButton {
 	private LiveActivityButton() { }
 
-	public static Builder builder(String label, Runnable action) {
+	public static Builder builder(String id, String label) {
 		throw new AssertionError();
 	}
 
 	public static final class Builder {
 		private Builder() { }
 
-		public Builder color(int argb) {
+		public Builder backgroundColor(int argb) {
 			throw new AssertionError();
 		}
 
-		public Builder dismissOnClick(boolean dismiss) {
+		public Builder closeOnClick(boolean close) {
+			throw new AssertionError();
+		}
+
+		public Builder onClick(Runnable action) {
 			throw new AssertionError();
 		}
 

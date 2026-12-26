@@ -62,7 +62,7 @@ afterEvaluate {
 	}
 }
 
-// What the mod uses of MinecraftTouchBar, there is nothing to download yet
+// What the mod uses of MinecraftTouchBar, only for compiling
 sourceSets { touchbarApi { java.srcDirs = ['src/touchbar-api/java'] } }
 configurations.touchbarApiCompileOnly.extendsFrom configurations.minecraftClientOnlyNamedCompile
 

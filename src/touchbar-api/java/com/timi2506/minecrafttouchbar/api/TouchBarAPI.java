@@ -9,7 +9,7 @@ public final class TouchBarAPI {
 		throw new AssertionError();
 	}
 
-	public static void refreshControl(String pluginId, String controlId) {
+	public static void refreshControl(String controlId) {
 		throw new AssertionError();
 	}
 
@@ -21,7 +21,7 @@ public final class TouchBarAPI {
 		throw new AssertionError();
 	}
 
-	public static void updateLiveActivityProgress(String activityId, float progress, String compactLabel) {
+	public static void updateLiveActivityProgress(String activityId, float progress, String compactLabel, String subtitle) {
 		throw new AssertionError();
 	}
 

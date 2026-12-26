@@ -5,11 +5,15 @@ import net.minecraft.client.gui.screens.Screen;
 public interface MinecraftTouchBarPlugin {
 	String getPluginId();
 
-	String getPluginName();
+	default String getPluginName() {
+		throw new AssertionError();
+	}
 
-	String getPluginDescription();
+	default String getPluginDescription() {
+		throw new AssertionError();
+	}
 
-	void onInitialize();
+	void onInitializeTouchBar(TouchBarAPI api);
 
 	default boolean hasConfigScreen() {
 		throw new AssertionError();
