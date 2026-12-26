@@ -10,7 +10,8 @@
 	"environment": "client",
 	"entrypoints": {
 		"client": ["dev.rightshand.RightsHandClient"],
-		"modmenu": ["dev.rightshand.config.ModMenuEntry"]
+		"modmenu": ["dev.rightshand.config.ModMenuEntry"],
+		"minecrafttouchbar": ["dev.rightshand.TouchBarPlugin"]
 	},
 	"mixins": ["rightshand.mixins.json", "rightshand.xaero.mixins.json"],
 	"depends": {
@@ -21,6 +22,7 @@
 	},
 	"suggests": {
 		"modmenu": "*",
+		"minecrafttouchbar": "*",
 		"xaerominimap": "*",
 		"xaeroworldmap": "*"
 	}

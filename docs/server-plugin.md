@@ -34,9 +34,9 @@ The plugin sends names, borders and flags of regions, and like `/rg i` the names
 
 | Mod | Plugin | |
 |---|---|---|
-| 1.7.0 | 1.2.0 | Everything works |
-| 1.7.0 | 1.1.0 | [Other players](other-players.md) keep their hands in most regions |
-| 1.7.0 | 1.0.0 | The same, and no region names and no `/rightshand pull` |
+| 1.7.0 and newer | 1.2.0 | Everything works |
+| 1.7.0 and newer | 1.1.0 | [Other players](other-players.md) keep their hands in most regions |
+| 1.7.0 and newer | 1.0.0 | The same, and no region names and no `/rightshand pull` |
 | 1.6.0 | 1.1.0 or newer | Everything version 1.6.0 can do |
 | 1.6.0 | 1.0.0 | No region names, no `/rightshand pull` |
 | 1.5.0 | any | No region names, no `/rightshand pull` |

@@ -31,6 +31,7 @@ tests do not run on GitHub.
 |---|---|
 | `src/client` | Everything that is the same |
 | `src/client-26.2`, `src/client-26.3` | What differs: a few mixins, `TintPipeline` and `FadingCollector` |
+| `src/touchbar-api` | The part of the API of MinecraftTouchBar 1.0.0 that the mod uses. Only for compiling, not in the jar |
 
 For 26.2 the build also translates the names of packages that only moved, and adapts the shaders. A new Minecraft version needs
 an entry in `targets` in `build.gradle`, and the range in `processClientResources`.
@@ -41,7 +42,7 @@ Everything is in `dev.rightshand`.
 
 | Package | |
 |---|---|
-| (none) | `RightsHandClient` connects everything: ticks, chat, keys, commands and the connection to the server. `OtherPlayers` decides who else loses their hands |
+| (none) | `RightsHandClient` connects everything: ticks, chat, keys, commands and the connection to the server. `OtherPlayers` decides who else loses their hands. `TouchBarPlugin` is only loaded by MinecraftTouchBar |
 | `region` | The logic. It knows nothing about Minecraft, so unit tests can run it without the game |
 | `config` | Settings, their screen, the server list and the files with regions |
 | `render` | Hands and overlay |
