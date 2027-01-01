@@ -2,14 +2,14 @@ plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-// Dependencies per supported Minecraft version
+// Dependencies per supported Minecraft version. All builds of Punchy have the same version number, so these are the IDs from Modrinth
 def targets = [
 	'26.2'  : [fabricApi: '0.161.2+26.2', modmenu: '20.0.5', sodium: 'mc26.2-0.9.4-fabric',
-		minimap: 'fabric-26.2-26.6.3', worldmap: 'fabric-26.2-1.47.3'],
+		minimap: 'fabric-26.2-26.6.3', worldmap: 'fabric-26.2-1.47.3', punchy: 'NydolwfX'],
 	'26.3'  : [fabricApi: '0.170.0+26.3', modmenu: '21.0.3', sodium: 'mc26.3-0.9.4-fabric',
-		minimap: 'fabric-26.3-26.6.3', worldmap: 'fabric-26.3-1.47.3'],
+		minimap: 'fabric-26.3-26.6.3', worldmap: 'fabric-26.3-1.47.3', punchy: 'W5Giefpv'],
 	'26.4.1': [fabricApi: '0.170.1+26.4.1', modmenu: '22.0.0-rc.3', sodium: 'mc26.4-0.9.4-fabric',
-		minimap: 'fabric-26.4-26.6.4', worldmap: 'fabric-26.4-1.47.5']
+		minimap: 'fabric-26.4-26.6.4', worldmap: 'fabric-26.4-1.47.5', punchy: 'TKW27Ubd']
 ]
 def target = targets[project.mc]
 if (target == null) throw new GradleException("Unsupported -Pmc=${project.mc}, choose one of ${targets.keySet()}")
@@ -91,6 +91,10 @@ dependencies {
 		gametestRuntimeOnly "maven.modrinth:xaeros-minimap:${target.minimap}"
 		gametestRuntimeOnly "maven.modrinth:xaeros-world-map:${target.worldmap}"
 	}
+	// Optional at runtime: draws its own hands. Only its API may be used. -PwithPunchy tests together with it
+	clientCompileOnly "maven.modrinth:punchy-fpa:${target.punchy}"
+	gametestCompileOnly "maven.modrinth:punchy-fpa:${target.punchy}"
+	if (project.hasProperty('withPunchy')) gametestRuntimeOnly "maven.modrinth:punchy-fpa:${project.withPunchy ?: target.punchy}"
 	// Optional at runtime: buttons on the Touch Bar of a MacBook
 	clientCompileOnly sourceSets.touchbarApi.output
 	// -PwithSodium tests together with Sodium

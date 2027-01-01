@@ -18,6 +18,7 @@ import dev.rightshand.region.TopView;
 import dev.rightshand.render.AreaOverlay;
 import dev.rightshand.render.GhostArmLayer;
 import dev.rightshand.render.HandVisibility;
+import dev.rightshand.render.PunchyHands;
 import dev.rightshand.render.RegionShapes;
 import java.io.IOException;
 import java.util.List;
@@ -126,6 +127,7 @@ public final class RightsHandClient implements ClientModInitializer {
 		});
 		ClientChunkEvents.CHUNK_LOAD.register((chunkLevel, chunk) -> AreaOverlay.chunkLoaded(chunk.getPos().x(), chunk.getPos().z()));
 		PluginMessage.register(RightsHandClient::pluginMessage);
+		PunchyHands.register();
 		ClientPlayConnectionEvents.JOIN.register((connection, packets, minecraft) -> join(minecraft));
 		ClientLifecycleEvents.CLIENT_STOPPING.register(minecraft -> {
 			leave();

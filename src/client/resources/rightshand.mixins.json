@@ -8,6 +8,8 @@
 		"ClientPacketListenerMixin",
 		"ClientboundCommandsPacketMixin",
 		"FirstPersonHandsMixin",
+		"ItemStackRenderStateAccessor",
+		"LayerRenderStateAccessor",
 		"LevelRendererMixin",
 		"PlayerItemInHandLayerMixin",
 		"PlayerModelMixin",

@@ -19,6 +19,7 @@ Works with Minecraft 26.2, 26.3 and 26.4.1.
 - [Overlay](docs/overlay.md) with tint, border lines and a grid
 - Two colors for your rights, or [a color for each region](docs/overlay.md#colors)
 - Regions and their names on [Xaero's Minimap and World Map](docs/maps.md)
+- Works with the hands of [Punchy!](docs/punchy.md)
 - [Buttons on the Touch Bar](docs/touch-bar.md) of a MacBook
 - [Remembers borders](docs/how-it-works.md), so it sends few commands and reacts at the exact block
 
@@ -29,8 +30,8 @@ Works with Minecraft 26.2, 26.3 and 26.4.1.
 
    | Minecraft | |
    |---|---|
-   | 26.2 | `rights-hand-1.8.0-mc26.2.jar` |
-   | 26.3 and 26.4.1 | `rights-hand-1.8.0-mc26.3-26.4.1.jar` |
+   | 26.2 | `rights-hand-1.9.0-mc26.2.jar` |
+   | 26.3 and 26.4.1 | `rights-hand-1.9.0-mc26.3-26.4.1.jar` |
 
 3. Put it into your `mods` folder together with [Fabric API](https://modrinth.com/mod/fabric-api).
 
@@ -47,6 +48,7 @@ In the game, **H** shows the overlay and **K** opens the settings. The next step
 | [Overlay](docs/overlay.md) | Colors, grid, land without a region, frame rate |
 | [Maps and names](docs/maps.md) | Xaero's Minimap and World Map |
 | [Fetch all regions](docs/pull.md) | `/rightshand pull` and its permissions |
+| [Punchy](docs/punchy.md) | Hiding the hands that Punchy! draws |
 | [Touch Bar](docs/touch-bar.md) | Buttons on a MacBook, with MinecraftTouchBar |
 | [How it works](docs/how-it-works.md) | What the mod sends, stores and works out |
 | [Server plugin](docs/server-plugin.md) | What the optional plugin changes |

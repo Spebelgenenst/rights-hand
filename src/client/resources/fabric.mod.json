@@ -23,6 +23,7 @@
 	"suggests": {
 		"modmenu": "*",
 		"minecrafttouchbar": "*",
+		"punchy": "*",
 		"xaerominimap": "*",
 		"xaeroworldmap": "*"
 	}

@@ -117,6 +117,13 @@ public final class ServerTest implements FabricClientGameTest {
 			this.log("REGIONS-PASSED");
 			return;
 		}
+		if (System.getProperty("rightshand.pictures", "").contains("only-punchy")) {
+			this.takePunchyPictures();
+			this.leave();
+			this.context.setScreen(TitleScreen::new);
+			this.log("PUNCHY-PASSED");
+			return;
+		}
 		if (System.getProperty("rightshand.pictures", "").contains("only-others")) {
 			this.checkOthers(!plugin.isEmpty());
 			this.leave();
@@ -1514,6 +1521,45 @@ public final class ServerTest implements FabricClientGameTest {
 		this.shots("9_armor", "third", CameraType.THIRD_PERSON_FRONT);
 		this.shots("9_armor", "first", CameraType.FIRST_PERSON);
 		this.camera(CameraType.FIRST_PERSON);
+	}
+
+	/** Punchy draws its own hands, so each way to fade them is different there. */
+	private void takePunchyPictures() {
+		this.check("Punchy is installed, use -PwithPunchy", net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("punchy"));
+		this.configure(config -> { });
+		this.teleport(25, 1);
+		this.await("no rights", () -> this.rights() == Rights.DENIED);
+		this.camera(CameraType.FIRST_PERSON);
+		String[] items = {"air", "diamond_sword[enchantments={sharpness:1}]", "grass_block", "shield", "chest", "filled_map[map_id=0]"};
+		for (int i = 0; i < items.length; i++) {
+			this.rcon.run("item replace entity Tester weapon.mainhand with " + items[i]);
+			this.rcon.run("item replace entity Tester weapon.offhand with " + (i == 5 ? "air" : "torch"));
+			this.pause(40);
+			this.punchyShots(i + "_" + items[i].replaceAll("\\W.*", ""), ModConfig.Hands.BOTH);
+		}
+		this.rcon.run("item replace entity Tester armor.chest with iron_chestplate");
+		this.rcon.run("item replace entity Tester weapon.mainhand with diamond_sword");
+		this.rcon.run("item replace entity Tester weapon.offhand with torch");
+		this.pause(40);
+		this.punchyShots("6_armor", ModConfig.Hands.BOTH);
+		this.punchyShots("7_main", ModConfig.Hands.MAIN);
+		this.punchyShots("8_off", ModConfig.Hands.OFF);
+		var registrations = this.context.computeOnClient(minecraft -> punchy.api.PunchyApi.registrations("rightshand"));
+		this.log("PUNCHY " + registrations);
+		this.check("Punchy uses all of it", registrations.size() == 3 && registrations.stream().noneMatch(line -> line.contains("dropped") || line.contains("slow")));
+		this.rcon.run("clear Tester");
+	}
+
+	private void punchyShots(String name, ModConfig.Hands hands) {
+		for (int opacity : new int[] {100, 99, 50, 0}) {
+			this.configure(config -> {
+				config.hands = hands;
+				config.firstPerson.handOpacity = opacity;
+				config.firstPerson.itemOpacity = opacity;
+			});
+			this.pause(4);
+			this.context.takeScreenshot("punchy_" + name + "_" + opacity);
+		}
 	}
 
 	/** Left-handed players, and the graphics option that sorts transparent things differently. */

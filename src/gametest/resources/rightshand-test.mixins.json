@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "dev.rightshand.test.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["InputConstantsMixin"],
+	"injectors": { "defaultRequire": 1 }
+}

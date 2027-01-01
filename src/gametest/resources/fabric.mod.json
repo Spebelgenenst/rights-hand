@@ -7,5 +7,6 @@
 	"entrypoints": {
 		"fabric-client-gametest": ["dev.rightshand.test.ServerTest"]
 	},
+	"mixins": ["rightshand-test.mixins.json"],
 	"depends": { "rightshand": "*" }
 }
