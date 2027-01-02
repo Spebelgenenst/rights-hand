@@ -41,6 +41,15 @@ public record HandVisibility(float rightArm, float leftArm, float rightItem, flo
 		return arm == HumanoidArm.RIGHT ? this.rightItem : this.leftItem;
 	}
 
+	public boolean hides(HumanoidArm arm) {
+		return this.arm(arm) < 1 || this.item(arm) < 1;
+	}
+
+	/** @return whether this hand disappears more than the other one */
+	public boolean hidesMore(HumanoidArm arm) {
+		return this.arm(arm) + this.item(arm) < this.arm(arm.getOpposite()) + this.item(arm.getOpposite());
+	}
+
 	/** How far the hands of one player have disappeared. */
 	public static final class Fade {
 		private float progress;

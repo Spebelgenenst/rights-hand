@@ -16,14 +16,15 @@ It needs Punchy! 3.2 or newer. With older versions, hands and items in first per
 
 ## Punchy! Lite
 
-[Punchy! Lite](https://modrinth.com/mod/punchylite) works too, but differently. It offers no documented way for other mods to fade its
-hands, and its license forbids looking into it. So **while a hand has to be hidden, Minecraft's normal hands are drawn instead**, and
-these are hidden or faded. Once you have rights again, the hands of Punchy! Lite are back.
+[Punchy! Lite](https://modrinth.com/mod/punchylite) works as well, with the same settings. Its hands and animations stay on screen the
+whole time.
 
-- With an opacity of 0 % for both hands you see no difference.
-- Otherwise you see normal hands without its animations where you have no rights, also for a hand that stays visible.
-- If only the off hand is to be hidden and it is empty, there is nothing to hide and Punchy! Lite stays. Its animations can still show
-  the empty off hand for a moment, for example while climbing.
+It offers no documented way for other mods to fade its hands, and its license forbids looking into it. So this mod fades whatever is
+drawn as a hand in the finished picture. It recognizes an arm by its texture, and right and left by the side of the screen:
+
+- This only matters if the two hands look different, for example with only the main hand hidden. While you attack, the tip of a sword
+  can reach the side of the other hand. It is then treated like that hand for a moment.
+- If your arm is fainter than the item it holds, you see the world through it and not the item behind it.
 - Chests, boats and minecarts can be faded here.
 
 With both installed, only the full Punchy! is active, and everything above this section applies.

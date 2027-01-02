@@ -24,7 +24,7 @@ public class FadingCollector extends FadingBase {
 
 	/** @return the collector itself for full opacity, otherwise one that fades or drops what it gets */
 	public static SubmitNodeCollector of(SubmitNodeCollector target, float alpha) {
-		return alpha >= 1 ? target : new Root(target, alpha);
+		return alpha >= 1 || PunchyLiteHands.fading() ? target : new Root(target, alpha);
 	}
 
 	private static final class Root extends FadingCollector implements SubmitNodeCollector {

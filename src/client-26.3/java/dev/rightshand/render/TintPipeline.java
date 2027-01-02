@@ -1,10 +1,14 @@
 package dev.rightshand.render;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.BlendFactor;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import dev.rightshand.RightsHandClient;
@@ -12,6 +16,7 @@ import dev.rightshand.mixin.RenderTypeAccessor;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.util.EnumMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -36,6 +41,8 @@ final class TintPipeline {
 
 	/** @param format how the corners are stored. @param hidden whether to draw what blocks hide instead of what they do not hide */
 	private record Look(String name, Object vertexShader, Object fragmentShader, Object format, boolean cull, boolean hidden) { }
+
+	private static Method compile;
 
 	private TintPipeline() { }
 
@@ -75,6 +82,50 @@ final class TintPipeline {
 				.setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
 				.setTextureTransform(new TextureTransform(name + "_settings", settings))
 				.createRenderSetup());
+	}
+
+	private static BlendFunction blending(PunchyLiteHands.Layer layer) {
+		return switch (layer) {
+			case COVER -> BlendFunction.TRANSLUCENT;
+			// Only changes the alpha of the screen, which nothing else needs
+			case MASK -> new BlendFunction(BlendFactor.ZERO, BlendFactor.ONE, BlendFactor.ZERO, BlendFactor.SRC_ALPHA);
+			case COVER_MASKED -> new BlendFunction(BlendFactor.DST_ALPHA, BlendFactor.ONE_MINUS_DST_ALPHA, BlendFactor.ONE, BlendFactor.ZERO);
+		};
+	}
+
+	/** Lays a picture over the whole screen. */
+	static Object createCover(PunchyLiteHands.Layer layer) {
+		try {
+			Class<?> pipelineClass = find("com.mojang.blaze3d.pipeline.RenderPipeline", "com.mojang.renderpearl.api.pipeline.RenderPipeline");
+			Class<?> snippetClass = Class.forName(pipelineClass.getName() + "$Snippet");
+			Object builder = method(pipelineClass, "builder", 1).invoke(null, Array.newInstance(snippetClass, 0));
+			Class<?> type = builder.getClass();
+			type.getMethod("withLocation", Identifier.class).invoke(builder, id("pipeline/" + layer.name().toLowerCase(Locale.ROOT)));
+			type.getMethod("withVertexShader", Identifier.class).invoke(builder, id("core/cover"));
+			type.getMethod("withFragmentShader", Identifier.class).invoke(builder, id("core/cover"));
+			type.getMethod("withBindGroupLayout", BindGroupLayout.class).invoke(builder, BindGroupLayouts.IN_SAMPLER);
+			type.getMethod("withPrimitiveTopology", PrimitiveTopology.class).invoke(builder, PrimitiveTopology.TRIANGLES);
+			type.getMethod("withColorTargetState", ColorTargetState.class).invoke(builder, new ColorTargetState(blending(layer)));
+			return type.getMethod("build").invoke(builder);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** Sets a pipeline. Since 26.4 it also has to fit to the pass. */
+	static void use(RenderPass pass, Object pipeline) {
+		try {
+			if (compile == null) {
+				for (Method method : RenderSystem.class.getMethods()) {
+					if (method.getName().equals("getCompiledPipeline")) compile = method;
+				}
+			}
+			Object compiled = compile.getParameterCount() == 1 ? compile.invoke(null, pipeline)
+					: compile.invoke(null, pipeline, method(RenderPass.class, "activeSubpass", 0).invoke(pass));
+			pass.setPipeline((CompiledRenderPipeline) compiled);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	/** Lines that do not hide what is behind them. */

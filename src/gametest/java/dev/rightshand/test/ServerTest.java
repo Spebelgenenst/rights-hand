@@ -1545,12 +1545,60 @@ public final class ServerTest implements FabricClientGameTest {
 		this.punchyShots("6_armor", ModConfig.Hands.BOTH);
 		this.punchyShots("7_main", ModConfig.Hands.MAIN);
 		this.punchyShots("8_off", ModConfig.Hands.OFF);
-		// Nothing to hide, so Punchy! Lite has to stay
+		this.punchyParts("a_parts", ModConfig.Hands.BOTH, new int[] {0, 50}, new int[] {50, 0}, new int[] {30, 80}, new int[] {80, 30});
+		this.punchyParts("a_parts_more", ModConfig.Hands.MAIN, new int[] {30, 100}, new int[] {100, 30}, new int[] {0, 100}, new int[] {100, 0});
+		this.punchySwing("b_swing", ModConfig.Hands.OFF);
+		this.punchySwing("c_swing", ModConfig.Hands.MAIN);
 		this.rcon.run("item replace entity Tester weapon.offhand with air");
 		this.pause(40);
 		this.punchyShots("9_off_empty", ModConfig.Hands.OFF);
+		this.punchySwing("d_swing_empty", ModConfig.Hands.OFF);
+		this.rcon.run("item replace entity Tester weapon.offhand with torch");
+		this.punchyArm(net.minecraft.world.entity.HumanoidArm.LEFT);
+		this.punchyShots("e_left_main", ModConfig.Hands.MAIN);
+		this.punchyShots("f_left_off", ModConfig.Hands.OFF);
+		this.punchyArm(net.minecraft.world.entity.HumanoidArm.RIGHT);
 		if (loader.isModLoaded("punchy")) this.checkPunchyApi();
 		this.rcon.run("clear Tester");
+	}
+
+	private void punchyArm(net.minecraft.world.entity.HumanoidArm arm) {
+		this.context.runOnClient(minecraft -> {
+			minecraft.options.mainHand().set(arm);
+			minecraft.options.broadcastOptions();
+		});
+		this.pause(40);
+	}
+
+	/** Different opacity for hand and item. */
+	private void punchyParts(String name, ModConfig.Hands hands, int[]... parts) {
+		int[] order = {100, 99, 50, 0};
+		for (int i = 0; i < parts.length; i++) {
+			int[] part = parts[i];
+			this.configure(config -> {
+				config.hands = hands;
+				config.firstPerson.handOpacity = part[0];
+				config.firstPerson.itemOpacity = part[1];
+			});
+			this.pause(4);
+			this.context.takeScreenshot("punchy_" + name + "_" + order[i]);
+		}
+	}
+
+	/** While the main hand hits. */
+	private void punchySwing(String name, ModConfig.Hands hands) {
+		this.configure(config -> {
+			config.hands = hands;
+			config.firstPerson.handOpacity = 0;
+			config.firstPerson.itemOpacity = 50;
+		});
+		this.pause(20);
+		for (int step : new int[] {100, 99, 50, 0}) {
+			if (step == 100) this.context.getInput().pressKey(options -> options.keyAttack);
+			this.pause(1);
+			this.context.takeScreenshot("punchy_" + name + "_" + step);
+		}
+		this.pause(20);
 	}
 
 	private void checkPunchyApi() {

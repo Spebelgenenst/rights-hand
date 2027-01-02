@@ -45,7 +45,7 @@ Everything is in `dev.rightshand`.
 | (none) | `RightsHandClient` connects everything: ticks, chat, keys, commands and the connection to the server. `OtherPlayers` decides who else loses their hands. `TouchBarPlugin` is only loaded by MinecraftTouchBar |
 | `region` | The logic. It knows nothing about Minecraft, so unit tests can run it without the game |
 | `config` | Settings, their screen, the server list and the files with regions |
-| `render` | Hands and overlay. `PunchyHands` only uses the public API of Punchy, whose license forbids more. `PunchyLiteHands` has the game draw its own hands instead, never look into that mod |
+| `render` | Hands and overlay. `PunchyHands` only uses the public API of Punchy, whose license forbids more. `PunchyLiteHands` fades whatever the game draws on the screen during the hands, never look into that mod |
 | `map` | Xaero's maps. They are optional, and nothing may break without them |
 | `mixin` | Changes to the game, and in `mixin.xaero` to the maps |
 

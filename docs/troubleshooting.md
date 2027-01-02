@@ -20,8 +20,8 @@ By default only the off hand disappears. Set "Hands" to "Main hand" or "Both".
 **My hands stay visible in first person with Punchy!.**
 See [Punchy](punchy.md).
 
-**My hands look different where I have no rights, with Punchy! Lite.**
-That is on purpose, see [Punchy! Lite](punchy.md#punchy-lite).
+**A part of my sword disappears during an attack, with Punchy! Lite.**
+It reached the side of the other hand, see [Punchy! Lite](punchy.md#punchy-lite).
 
 **Another player still has hands, or has none although they may build.**
 See [Other players](other-players.md#only-if-it-is-certain).

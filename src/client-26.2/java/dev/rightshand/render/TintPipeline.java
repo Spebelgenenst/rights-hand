@@ -6,11 +6,13 @@ import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.DepthStencilState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.platform.BlendFactor;
 import com.mojang.blaze3d.platform.CompareOp;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.rightshand.RightsHandClient;
 import dev.rightshand.mixin.RenderTypeAccessor;
+import java.util.Locale;
 import java.util.function.Supplier;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.rendertype.LayeringTransform;
@@ -73,6 +75,28 @@ final class TintPipeline {
 				.setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
 				.setTextureTransform(new TextureTransform("rightshand_grid_settings", settings))
 				.createRenderSetup());
+	}
+
+	private static BlendFunction blending(PunchyLiteHands.Layer layer) {
+		return switch (layer) {
+			case COVER -> BlendFunction.TRANSLUCENT;
+			// Only changes the alpha of the screen, which nothing else needs
+			case MASK -> new BlendFunction(BlendFactor.ZERO, BlendFactor.ONE, BlendFactor.ZERO, BlendFactor.SRC_ALPHA);
+			case COVER_MASKED -> new BlendFunction(BlendFactor.DST_ALPHA, BlendFactor.ONE_MINUS_DST_ALPHA, BlendFactor.ONE, BlendFactor.ZERO);
+		};
+	}
+
+	/** Lays a picture over the whole screen. */
+	static RenderPipeline createCover(PunchyLiteHands.Layer layer) {
+		return RenderPipeline.builder()
+				.withLocation(Identifier.fromNamespaceAndPath(RightsHandClient.ID, "pipeline/" + layer.name().toLowerCase(Locale.ROOT)))
+				.withVertexShader(Identifier.fromNamespaceAndPath(RightsHandClient.ID, "core/cover"))
+				.withFragmentShader(Identifier.fromNamespaceAndPath(RightsHandClient.ID, "core/cover"))
+				.withShaderDefine("CORNER_IS_ID")
+				.withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
+				.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+				.withColorTargetState(new ColorTargetState(blending(layer)))
+				.build();
 	}
 
 	static boolean isGrid(String name) {
