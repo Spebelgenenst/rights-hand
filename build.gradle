@@ -5,11 +5,11 @@ plugins {
 // Dependencies per supported Minecraft version. All builds of Punchy have the same version number, so these are the IDs from Modrinth
 def targets = [
 	'26.2'  : [fabricApi: '0.161.2+26.2', modmenu: '20.0.5', sodium: 'mc26.2-0.9.4-fabric',
-		minimap: 'fabric-26.2-26.6.3', worldmap: 'fabric-26.2-1.47.3', punchy: 'NydolwfX'],
+		minimap: 'fabric-26.2-26.6.3', worldmap: 'fabric-26.2-1.47.3', punchy: 'NydolwfX', punchyLite: 'f1Ip12Wz'],
 	'26.3'  : [fabricApi: '0.170.0+26.3', modmenu: '21.0.3', sodium: 'mc26.3-0.9.4-fabric',
-		minimap: 'fabric-26.3-26.6.3', worldmap: 'fabric-26.3-1.47.3', punchy: 'W5Giefpv'],
+		minimap: 'fabric-26.3-26.6.3', worldmap: 'fabric-26.3-1.47.3', punchy: 'W5Giefpv', punchyLite: 'tUWxpC9h'],
 	'26.4.1': [fabricApi: '0.170.1+26.4.1', modmenu: '22.0.0-rc.3', sodium: 'mc26.4-0.9.4-fabric',
-		minimap: 'fabric-26.4-26.6.4', worldmap: 'fabric-26.4-1.47.5', punchy: 'TKW27Ubd']
+		minimap: 'fabric-26.4-26.6.4', worldmap: 'fabric-26.4-1.47.5', punchy: 'TKW27Ubd', punchyLite: 'HZ3yeVhT']
 ]
 def target = targets[project.mc]
 if (target == null) throw new GradleException("Unsupported -Pmc=${project.mc}, choose one of ${targets.keySet()}")
@@ -95,6 +95,8 @@ dependencies {
 	clientCompileOnly "maven.modrinth:punchy-fpa:${target.punchy}"
 	gametestCompileOnly "maven.modrinth:punchy-fpa:${target.punchy}"
 	if (project.hasProperty('withPunchy')) gametestRuntimeOnly "maven.modrinth:punchy-fpa:${project.withPunchy ?: target.punchy}"
+	// Its license forbids looking into it, and its API is not documented. So it is only there to play with, never for compiling
+	if (project.hasProperty('withPunchyLite')) gametestRuntimeOnly "maven.modrinth:punchylite:${target.punchyLite}"
 	// Optional at runtime: buttons on the Touch Bar of a MacBook
 	clientCompileOnly sourceSets.touchbarApi.output
 	// -PwithSodium tests together with Sodium

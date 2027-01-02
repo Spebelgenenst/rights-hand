@@ -8,7 +8,7 @@
 4. [Overlay](overlay.md): colors, grid, land without a region, frame rate
 5. [Maps and names](maps.md): Xaero's Minimap and World Map
 6. [Fetch all regions](pull.md): `/rightshand pull` and its permissions
-7. [Punchy](punchy.md): hiding the hands that Punchy! draws
+7. [Punchy](punchy.md): hiding the hands that Punchy! and Punchy! Lite draw
 8. [Touch Bar](touch-bar.md): buttons on a MacBook, with MinecraftTouchBar
 9. [Problems and limits](troubleshooting.md): when something looks wrong
 

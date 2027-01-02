@@ -45,7 +45,7 @@ Everything is in `dev.rightshand`.
 | (none) | `RightsHandClient` connects everything: ticks, chat, keys, commands and the connection to the server. `OtherPlayers` decides who else loses their hands. `TouchBarPlugin` is only loaded by MinecraftTouchBar |
 | `region` | The logic. It knows nothing about Minecraft, so unit tests can run it without the game |
 | `config` | Settings, their screen, the server list and the files with regions |
-| `render` | Hands and overlay. `PunchyHands` only uses the public API of Punchy, whose license forbids more |
+| `render` | Hands and overlay. `PunchyHands` only uses the public API of Punchy, whose license forbids more. `PunchyLiteHands` has the game draw its own hands instead, never look into that mod |
 | `map` | Xaero's maps. They are optional, and nothing may break without them |
 | `mixin` | Changes to the game, and in `mixin.xaero` to the maps |
 
@@ -100,10 +100,11 @@ other players fails, because nobody can tell who the owner is.
 | Option | |
 |---|---|
 | `-Pmc=<version>` | The Minecraft version, which has to be the one of the server |
-| `-PtestPictures` | Also takes screenshots, in `build/<version>/run/clientGameTest/screenshots`. `-PtestPictures=only-overlay`, `only-regions`, `only-others`, `only-settings` or, with Punchy, `only-punchy` only runs that part |
+| `-PtestPictures` | Also takes screenshots, in `build/<version>/run/clientGameTest/screenshots`. `-PtestPictures=only-overlay`, `only-regions`, `only-others`, `only-settings` or, with Punchy or Punchy! Lite, `only-punchy` only runs that part |
 | `-PwithSodium` | Together with Sodium |
 | `-PwithMaps` | Together with Xaero's maps |
 | `-PwithPunchy` | Together with Punchy!. `-PwithPunchy=<id>` takes another version, by its ID on Modrinth |
+| `-PwithPunchyLite` | Together with Punchy! Lite |
 | `-PsimpleOverlay` | Draws the overlay the way it is done with Iris |
 | `-PtestPlugin=nearby` or `visited` | Tests the server plugin instead. The value is the one in its config |
 | `-PtestPluginConfig=<path>` | Path of the plugin's `config.yml`, to test switching the mod off, too |

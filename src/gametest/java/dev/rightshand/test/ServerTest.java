@@ -1525,7 +1525,8 @@ public final class ServerTest implements FabricClientGameTest {
 
 	/** Punchy draws its own hands, so each way to fade them is different there. */
 	private void takePunchyPictures() {
-		this.check("Punchy is installed, use -PwithPunchy", net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("punchy"));
+		var loader = net.fabricmc.loader.api.FabricLoader.getInstance();
+		this.check("Punchy is installed, use -PwithPunchy or -PwithPunchyLite", loader.isModLoaded("punchy") || loader.isModLoaded("punchy_lite"));
 		this.configure(config -> { });
 		this.teleport(25, 1);
 		this.await("no rights", () -> this.rights() == Rights.DENIED);
@@ -1544,10 +1545,18 @@ public final class ServerTest implements FabricClientGameTest {
 		this.punchyShots("6_armor", ModConfig.Hands.BOTH);
 		this.punchyShots("7_main", ModConfig.Hands.MAIN);
 		this.punchyShots("8_off", ModConfig.Hands.OFF);
+		// Nothing to hide, so Punchy! Lite has to stay
+		this.rcon.run("item replace entity Tester weapon.offhand with air");
+		this.pause(40);
+		this.punchyShots("9_off_empty", ModConfig.Hands.OFF);
+		if (loader.isModLoaded("punchy")) this.checkPunchyApi();
+		this.rcon.run("clear Tester");
+	}
+
+	private void checkPunchyApi() {
 		var registrations = this.context.computeOnClient(minecraft -> punchy.api.PunchyApi.registrations("rightshand"));
 		this.log("PUNCHY " + registrations);
 		this.check("Punchy uses all of it", registrations.size() == 3 && registrations.stream().noneMatch(line -> line.contains("dropped") || line.contains("slow")));
-		this.rcon.run("clear Tester");
 	}
 
 	private void punchyShots(String name, ModConfig.Hands hands) {
